@@ -2455,10 +2455,9 @@
 		} );
 		Object.keys( groups ).forEach( function ( key ) {
 			var group = groups[ key ];
-			var nodes = tmp.querySelectorAll( '.' + group.className );
 			var seen = {};
-			Array.prototype.forEach.call( nodes, function ( node ) {
-				var text = ( node.textContent || '' ).replace( /\s+/g, ' ' ).trim();
+			highlightRuns( tmp, group.className ).forEach( function ( raw ) {
+				var text = raw.replace( /\s+/g, ' ' ).trim();
 				if ( text && ! Object.prototype.hasOwnProperty.call( seen, text ) ) {
 					seen[ text ] = true;
 					group.items.push( text );
@@ -2466,6 +2465,80 @@
 			} );
 		} );
 		return groups;
+	}
+
+	/**
+	 * One highlight as the teacher made it, even when Quill stored it as
+	 * several elements. A highlight over mixed formatting ("**interested** in",
+	 * "water (UC)" with only "water" bold) is saved as one element per format
+	 * run, each carrying the colour class. Reading element by element split it
+	 * into separate items, so instead walk the text in document order and join
+	 * consecutive highlighted text. Unhighlighted whitespace between two pieces
+	 * joins them; any other unhighlighted text, a <br> or a new block ends the
+	 * run. Mirrors TBT_Notes_Highlights::runs() on the server.
+	 *
+	 * @param {HTMLElement} root      Parsed lesson body.
+	 * @param {string}      className Highlight class, e.g. 'tbt-hl-green'.
+	 * @return {string[]} Raw run texts in document order (not yet normalised).
+	 */
+	function highlightRuns( root, className ) {
+		var BLOCK = /^(P|LI|OL|UL|H[1-6]|BLOCKQUOTE|PRE|DIV|TABLE|TR|TD|TH)$/;
+		var runs = [];
+		var current = null;
+		var gap = '';
+		var lastBlock = null;
+
+		function close() {
+			if ( null !== current ) {
+				runs.push( current );
+			}
+			current = null;
+			gap = '';
+		}
+
+		function ancestorInfo( node ) {
+			var block = root;
+			var inHl = false;
+			for ( var n = node.parentNode; n && n !== root; n = n.parentNode ) {
+				if ( ! inHl && n.classList && n.classList.contains( className ) ) {
+					inHl = true;
+				}
+				if ( block === root && BLOCK.test( n.nodeName ) ) {
+					block = n;
+				}
+			}
+			return { block: block, inHl: inHl };
+		}
+
+		var walker = document.createTreeWalker( root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT );
+		var node;
+		while ( ( node = walker.nextNode() ) ) {
+			if ( 1 === node.nodeType ) {
+				if ( 'BR' === node.nodeName || 'IMG' === node.nodeName ) {
+					close();
+				}
+				continue;
+			}
+			var text = node.nodeValue || '';
+			if ( '' === text ) {
+				continue;
+			}
+			var info = ancestorInfo( node );
+			if ( info.block !== lastBlock ) {
+				close();
+				lastBlock = info.block;
+			}
+			if ( info.inHl ) {
+				current = ( null === current ? '' : current + gap ) + text;
+				gap = '';
+			} else if ( null !== current && ! /\S/.test( text ) ) {
+				gap += text;
+			} else {
+				close();
+			}
+		}
+		close();
+		return runs;
 	}
 
 	/**

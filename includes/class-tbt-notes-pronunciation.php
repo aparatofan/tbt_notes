@@ -149,9 +149,8 @@ class TBT_Notes_Pronunciation {
 			return array();
 		}
 
-		$raw = class_exists( 'DOMDocument' )
-			? self::extract_pink_dom( $html )
-			: self::extract_pink_regex( $html );
+		// Joined runs, so a highlight Quill split over formatting stays whole.
+		$raw = TBT_Notes_Highlights::runs( $html, 'tbt-hl-pink' );
 
 		$out  = array();
 		$seen = array();
@@ -162,53 +161,6 @@ class TBT_Notes_Pronunciation {
 			}
 			$seen[ $norm ] = true;
 			$out[]         = $norm;
-		}
-		return $out;
-	}
-
-	/**
-	 * DOM-based extraction of pink-highlight text.
-	 *
-	 * @param string $html Lesson body HTML.
-	 * @return string[]
-	 */
-	protected static function extract_pink_dom( $html ) {
-		// Encode non-ASCII as numeric entities so DOMDocument keeps UTF-8.
-		$wrapped = '<div data-tbt-root="1">' . $html . '</div>';
-		if ( function_exists( 'mb_encode_numericentity' ) ) {
-			$wrapped = mb_encode_numericentity( $wrapped, array( 0x80, 0x10FFFF, 0, 0x10FFFF ), 'UTF-8' );
-		}
-
-		$dom = new DOMDocument();
-		libxml_use_internal_errors( true );
-		$dom->loadHTML( $wrapped, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD );
-		libxml_clear_errors();
-
-		$xpath = new DOMXPath( $dom );
-		$nodes = $xpath->query( "//*[contains(concat(' ', normalize-space(@class), ' '), ' tbt-hl-pink ')]" );
-
-		$out = array();
-		if ( $nodes ) {
-			foreach ( $nodes as $node ) {
-				$out[] = $node->textContent;
-			}
-		}
-		return $out;
-	}
-
-	/**
-	 * Regex fallback used only when ext-dom is unavailable.
-	 *
-	 * @param string $html Lesson body HTML.
-	 * @return string[]
-	 */
-	protected static function extract_pink_regex( $html ) {
-		$out = array();
-		if ( preg_match_all( '/<([a-z0-9]+)\b[^>]*class="[^"]*\btbt-hl-pink\b[^"]*"[^>]*>(.*?)<\/\1>/is', $html, $m ) ) {
-			foreach ( $m[2] as $inner ) {
-				$inner = preg_replace( '/<[^>]*>/', '', $inner );
-				$out[] = html_entity_decode( $inner, ENT_QUOTES, 'UTF-8' );
-			}
 		}
 		return $out;
 	}

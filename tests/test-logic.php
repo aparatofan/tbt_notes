@@ -494,6 +494,7 @@ if ( ! function_exists( 'rest_ensure_response' ) ) {
 require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-capabilities.php';
 require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-sanitizer.php';
 require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-search.php';
+require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-highlights.php';
 require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-pronunciation.php';
 require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-examples.php';
 require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-expression-cards.php';
@@ -1069,6 +1070,37 @@ function test_blue_extraction() {
 	ok( in_array( 'make a decision', $bold, true ), 'extracts blue text highlighted on <strong>' );
 }
 test_blue_extraction();
+
+echo "Highlights — split highlights are joined:\n";
+function test_highlight_runs() {
+	// Quill stores one highlight over mixed formatting as several elements.
+	$html = '<p>I am <strong class="tbt-hl-green">interested</strong><span class="tbt-hl-green"> in</span> learning.</p>'
+		. '<p>Some <strong class="tbt-hl-green">water</strong> <span class="tbt-hl-green">(UC)</span>, please.</p>'
+		. '<p>Very <strong class="tbt-hl-green">interesting</strong><span class="tbt-hl-green">.</span></p>'
+		. '<p><em><span class="tbt-hl-green">żółw</span></em><span class="tbt-hl-green"> (C)</span></p>'
+		. '<p><span class="tbt-hl-green">one</span> and <span class="tbt-hl-green">two</span></p>'
+		. '<p><span class="tbt-hl-green">end of line</span></p><p><span class="tbt-hl-green">next line</span></p>'
+		. '<p><span class="tbt-hl-green">before</span><br><span class="tbt-hl-green">after</span></p>'
+		. '<p><span class="tbt-hl-blue">blue</span><span class="tbt-hl-green">green</span></p>';
+
+	$runs = array_map( array( 'TBT_Notes_Pronunciation', 'normalize_text' ), TBT_Notes_Highlights::runs( $html, 'tbt-hl-green' ) );
+
+	ok( in_array( 'interested in', $runs, true ), 'bold + plain pieces join: "interested in"' );
+	ok( in_array( 'water (UC)', $runs, true ), 'bracketed part stays with its word: "water (UC)"' );
+	ok( in_array( 'interesting.', $runs, true ), 'trailing punctuation stays attached' );
+	ok( in_array( 'żółw (C)', $runs, true ), 'nested formatting + UTF-8 join' );
+	ok( in_array( 'one', $runs, true ) && in_array( 'two', $runs, true ), 'unhighlighted words keep highlights apart' );
+	ok( in_array( 'end of line', $runs, true ) && in_array( 'next line', $runs, true ), 'paragraphs keep highlights apart' );
+	ok( in_array( 'before', $runs, true ) && in_array( 'after', $runs, true ), 'a line break keeps highlights apart' );
+	ok( in_array( 'green', $runs, true ) && ! in_array( 'bluegreen', $runs, true ), 'other colours are not joined in' );
+	ok( ! in_array( 'interested', $runs, true ) && ! in_array( 'in', $runs, true ), 'no stray fragments' );
+
+	$blue = TBT_Notes_Expression_Cards::extract_blue_highlights( '<p><strong class="tbt-hl-blue">make</strong><span class="tbt-hl-blue"> a decision</span></p>' );
+	ok( array( 'make a decision' ) === $blue, 'blue extractor returns the joined phrase' );
+	$pink = TBT_Notes_Pronunciation::extract_pink_highlights( '<p><em class="tbt-hl-pink">thor</em><span class="tbt-hl-pink">ough</span></p>' );
+	ok( array( 'thorough' ) === $pink, 'pink extractor returns the joined word' );
+}
+test_highlight_runs();
 
 echo "Expression cards — normalisation + hashing:\n";
 function test_expr_normalize() {
