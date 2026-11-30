@@ -33,8 +33,8 @@ class TBT_Notes_Sanitizer {
 
 	/**
 	 * CSS classes allowed to remain on body elements. These back the five
-	 * semantic highlight categories required by the spec; nothing else is
-	 * permitted.
+	 * semantic highlight categories required by the spec, plus the hidden-answer
+	 * marker; nothing else is permitted (so a runtime "is-shown" never saves).
 	 *
 	 * @return string[]
 	 */
@@ -45,6 +45,8 @@ class TBT_Notes_Sanitizer {
 			'tbt-hl-yellow',
 			'tbt-hl-pink',
 			'tbt-hl-green',
+			// Hidden answer (AI Grammar "Your turn"), revealed by a click.
+			'tbt-answer-hidden',
 		);
 	}
 

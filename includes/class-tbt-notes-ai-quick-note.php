@@ -174,7 +174,9 @@ class TBT_Notes_AI_Quick_Note {
 			'example'   => 'Give exactly 3 natural example sentences using the following word or phrase '
 				. 'at B1/B2 level. '
 				. 'Begin with a level-2 heading (##) containing only the word or phrase in capitals. '
-				. 'Then a numbered Markdown list of the 3 sentences, using "1. ", "2. ", "3. ". '
+				. 'Then the 3 sentences, each on its own line prefixed with "> " so it renders as a quote, '
+				. 'with the word or phrase (in the form used in that sentence) in bold. '
+				. 'Do not number the sentences. '
 				. 'Do not add definitions, translations, explanations, or a label.',
 
 			'grammar'   => 'Explain the following grammar point for an English lesson: practical, brief, clear and '
@@ -191,10 +193,11 @@ class TBT_Notes_AI_Quick_Note {
 				. 'Then a level-3 heading reading "Watch out". Under it, one common mistake, especially one Polish '
 				. 'learners make, as two lines: "✗ " followed by the wrong sentence, then "✓ " followed by the '
 				. 'corrected sentence. '
-				. 'Then a level-3 heading reading "Your turn". Under it, a numbered list of exactly 2 short '
-				. 'practice items (gap-fills or sentences to complete), one everyday and one business, with gaps '
-				. 'written as "___". End with one line beginning "**Answers:** " giving both answers. '
-				. 'Keep the whole answer under about 180 words. '
+				. 'Then a level-3 heading reading "Your turn". Under it, a numbered list of exactly 5 short '
+				. 'practice items (gap-fills or sentences to complete), mixing everyday and business, with gaps '
+				. 'written as "___". End with one line beginning "**Answers:** " giving all five answers in order, '
+				. 'numbered and separated by commas, e.g. "1. used to driving, 2. used to talking". '
+				. 'Keep the whole answer under about 240 words. '
 				. 'Do not add an introduction, a summary, a label, or any other section.',
 
 			'compare'   => 'Compare the two words or expressions from the teacher request in simple B1 English. '
@@ -354,6 +357,78 @@ class TBT_Notes_AI_Quick_Note {
 		return trim( (string) $value );
 	}
 
+	/**
+	 * Most example sentences the Example layout keeps.
+	 */
+	const MAX_EXAMPLES = 5;
+
+	/**
+	 * Force an Example answer into the house layout:
+	 *
+	 *     ## TERM
+	 *     > Sentence with the **term** in bold.
+	 *     > ...
+	 *
+	 * The heading is the model's own (in capitals) or, failing that, the term
+	 * the teacher asked about. List/quote markers are stripped from each
+	 * sentence; a sentence with no bold gets its first match of the term
+	 * bolded. If no sentence can be found the answer is returned unchanged
+	 * (fail open).
+	 *
+	 * @param string $answer Cleaned model answer (Markdown).
+	 * @param string $term   Fallback term: the selected text or the prompt.
+	 * @return string
+	 */
+	public static function format_examples( $answer, $term ) {
+		$heading   = '';
+		$sentences = array();
+
+		foreach ( preg_split( '/\n/', (string) $answer ) as $line ) {
+			$line = trim( $line );
+			if ( '' === $line ) {
+				continue;
+			}
+			if ( preg_match( '/^#{1,6}\s+(.+)$/u', $line, $m ) ) {
+				if ( '' === $heading ) {
+					$heading = trim( str_replace( '**', '', $m[1] ) );
+				}
+				continue;
+			}
+			// Strip list/quote markers, possibly stacked ("> 1. ...").
+			$line = trim( (string) preg_replace( '/^(?:(?:\d+[.)]|[-*•]|>)\s+)+/u', '', $line ) );
+			// Skip label lines such as "Examples:".
+			if ( '' === $line || preg_match( '/^[^.!?]{0,30}:$/u', $line ) ) {
+				continue;
+			}
+			$sentences[] = $line;
+		}
+
+		if ( empty( $sentences ) ) {
+			return (string) $answer;
+		}
+		$sentences = array_slice( $sentences, 0, self::MAX_EXAMPLES );
+
+		if ( '' === $heading ) {
+			$heading = trim( preg_replace( '/\s+/u', ' ', (string) $term ) );
+		}
+		$upper = function_exists( 'mb_strtoupper' ) ? mb_strtoupper( $heading, 'UTF-8' ) : strtoupper( $heading );
+		$plain = trim( (string) $heading );
+
+		$out = array();
+		if ( '' !== $upper ) {
+			$out[] = '## ' . $upper;
+		}
+		foreach ( $sentences as $sentence ) {
+			if ( false === strpos( $sentence, '**' ) && '' !== $plain ) {
+				$re       = '/(?<![\p{L}\p{N}])(' . preg_quote( $plain, '/' ) . ')(?![\p{L}\p{N}])/iu';
+				$bolded   = preg_replace( $re, '**$1**', $sentence, 1 );
+				$sentence = null === $bolded ? $sentence : $bolded;
+			}
+			$out[] = '> ' . $sentence;
+		}
+		return implode( "\n", $out );
+	}
+
 	/* --------------------------------------------------------------------- *
 	 * Prompt construction
 	 * --------------------------------------------------------------------- */
@@ -481,6 +556,13 @@ class TBT_Notes_AI_Quick_Note {
 
 		// Only count successful generations against the quota.
 		self::bump_rate_limit();
+
+		// Example sentences always come out in the same layout, whatever the
+		// model returned: heading, then one quote per sentence, term in bold.
+		if ( 'example' === self::normalize_preset( isset( $args['preset'] ) ? $args['preset'] : '' ) ) {
+			$selected = self::trim_context( isset( $args['selected_text'] ) ? $args['selected_text'] : '', 80 );
+			$answer   = self::format_examples( $answer, '' !== $selected ? $selected : $prompt );
+		}
 
 		return array( 'answer' => $answer );
 	}
