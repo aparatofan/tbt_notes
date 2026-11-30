@@ -2968,6 +2968,36 @@ body.tbt-notes-open {
 	border-radius: 2px;
 }
 
+/* Hidden answer (AI Grammar "Answers:"): blurred until clicked. "is-shown" is
+   a runtime class set by wireAnswerReveal(); it is never saved. */
+.tbt-notes-app .tbt-answer-hidden,
+.tbt-notes-read .tbt-answer-hidden,
+.ql-editor .tbt-answer-hidden {
+	filter: blur(6px);
+	cursor: pointer;
+	border-radius: 2px;
+	transition: filter 0.15s ease;
+}
+
+.tbt-notes-app .tbt-answer-hidden.is-shown,
+.tbt-notes-read .tbt-answer-hidden.is-shown,
+.ql-editor .tbt-answer-hidden.is-shown {
+	filter: none;
+}
+
+.tbt-notes-read .tbt-answer-hidden:focus-visible {
+	outline: 2px solid var(--tbtn-accent);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tbt-notes-app .tbt-answer-hidden,
+	.tbt-notes-read .tbt-answer-hidden,
+	.ql-editor .tbt-answer-hidden {
+		transition: none;
+	}
+}
+
 /* -------------------------------------------- Floating highlight popup (F3) */
 
 /* Shown just above a non-empty selection in the editor; positioned in JS and

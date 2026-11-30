@@ -2427,6 +2427,7 @@
 		var wrap = el( 'div', 'tbt-notes-detail__scroll' );
 		var read = el( 'div', 'tbt-notes-read' );
 		read.innerHTML = lesson.body || ''; // Server-sanitised semantic HTML.
+		wireAnswerReveal( read, false );
 		wrap.appendChild( read );
 		container.appendChild( wrap );
 	}
@@ -4431,7 +4432,82 @@
 			} ),
 		} );
 		window.Quill.register( HighlightClass, true );
+		// Hidden answer: class "tbt-answer-hidden" (prefix + '-' + value). Set by
+		// the AI Grammar "Answers:" line; revealed by a click (wireAnswerReveal).
+		var AnswerClass = new Parchment.ClassAttributor( 'answer', 'tbt-answer', {
+			scope: Parchment.Scope.INLINE,
+			whitelist: [ 'hidden' ],
+		} );
+		window.Quill.register( AnswerClass, true );
 		highlightRegistered = true;
+	}
+
+	/**
+	 * Click (or Enter/Space in the read view) on a hidden answer shows it;
+	 * another click hides it again. Every hidden piece in the same line toggles
+	 * together, so an answer Quill split over formatting reveals as one.
+	 *
+	 * The shown state is a runtime class only ("is-shown"): the sanitiser's
+	 * class allowlist drops it on save, and Quill ignores it (not a format), so
+	 * every reload starts hidden again.
+	 *
+	 * @param {HTMLElement} root     Editor root (.ql-editor) or read view.
+	 * @param {boolean}     editable True inside Quill: skip while selecting text,
+	 *                               and add no attributes to the content.
+	 */
+	function wireAnswerReveal( root, editable ) {
+		var BLOCKS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6';
+
+		function toggle( target ) {
+			var line = target.closest( BLOCKS ) || root;
+			var parts = line.querySelectorAll( '.tbt-answer-hidden' );
+			var show = ! target.classList.contains( 'is-shown' );
+			Array.prototype.forEach.call( parts, function ( p ) {
+				p.classList.toggle( 'is-shown', show );
+				if ( ! editable ) {
+					p.setAttribute( 'aria-pressed', show ? 'true' : 'false' );
+				}
+			} );
+		}
+
+		if ( ! editable ) {
+			Array.prototype.forEach.call( root.querySelectorAll( '.tbt-answer-hidden' ), function ( p ) {
+				p.setAttribute( 'role', 'button' );
+				p.setAttribute( 'tabindex', '0' );
+				p.setAttribute( 'aria-pressed', 'false' );
+				p.title = t( 'revealAnswer', 'Click to show or hide the answer' );
+			} );
+		}
+
+		// Listeners once per root (the AI preview re-renders into the same one).
+		if ( root.tbtAnswerRevealWired ) {
+			return;
+		}
+		root.tbtAnswerRevealWired = true;
+
+		if ( ! editable ) {
+			root.addEventListener( 'keydown', function ( e ) {
+				var target = e.target && e.target.closest ? e.target.closest( '.tbt-answer-hidden' ) : null;
+				if ( target && ( 'Enter' === e.key || ' ' === e.key ) ) {
+					e.preventDefault();
+					toggle( target );
+				}
+			} );
+		}
+
+		root.addEventListener( 'click', function ( e ) {
+			var target = e.target && e.target.closest ? e.target.closest( '.tbt-answer-hidden' ) : null;
+			if ( ! target || ! root.contains( target ) ) {
+				return;
+			}
+			if ( editable ) {
+				var sel = window.getSelection && window.getSelection();
+				if ( sel && ! sel.isCollapsed ) {
+					return; // Selecting text, not revealing.
+				}
+			}
+			toggle( target );
+		} );
 	}
 
 	/**
@@ -5093,6 +5169,7 @@
 				'header',
 				'blockquote',
 				'highlight',
+				'answer',
 				'image',
 			],
 		} );
@@ -5100,6 +5177,21 @@
 		if ( lesson.body && lesson.body.trim() ) {
 			quill.clipboard.dangerouslyPasteHTML( 0, lesson.body, 'silent' );
 		}
+		wireAnswerReveal( quill.root, true );
+		// Quill carries inline formats onto a new line on Enter; a hidden answer
+		// must not, or whatever the teacher types next comes out blurred.
+		quill.on( 'text-change', function ( delta, oldDelta, source ) {
+			if ( 'user' !== source ) {
+				return;
+			}
+			var r = quill.getSelection();
+			if ( ! r || r.length || ( r.index > 0 && '\n' !== quill.getText( r.index - 1, 1 ) ) ) {
+				return;
+			}
+			if ( quill.getFormat( r ).answer ) {
+				quill.format( 'answer', false, 'api' );
+			}
+		} );
 
 		var saver = createSaver( lesson, indicator );
 		activeSaver = saver;
@@ -5590,6 +5682,16 @@
 				continue;
 			}
 
+			// "**Answers:** ..." (Grammar "Your turn"): the answers go in a
+			// hidden span, revealed by a click in the note.
+			var answers = line.match( /^\*{0,2}Answers?:\*{0,2}\s*(.+)$/i );
+			if ( answers ) {
+				closeList();
+				html += '<p><strong>Answers:</strong> '
+					+ '<span class="tbt-answer-hidden">' + inline( answers[ 1 ] ) + '</span></p>';
+				continue;
+			}
+
 			closeList();
 			html += '<p>' + inline( line ) + '</p>';
 		}
@@ -5748,6 +5850,7 @@
 			// Preview the formatted result (headings/bold) so it matches what Insert
 			// will drop into the note. Safe: server-cleaned text, re-escaped here.
 			responseText.innerHTML = answerToHtml( answer );
+			wireAnswerReveal( responseText, false );
 			responseEl.hidden = false;
 			// The panel just grew; re-clamp so the answer doesn't push it off-screen.
 			position();

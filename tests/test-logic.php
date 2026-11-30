@@ -548,7 +548,7 @@ function test_allowlist() {
 	ok( isset( $allowed['blockquote'] ), 'blockquote allowed' );
 
 	$classes = TBT_Notes_Sanitizer::allowed_classes();
-	ok( $classes === array( 'tbt-hl-blue', 'tbt-hl-red', 'tbt-hl-yellow', 'tbt-hl-pink', 'tbt-hl-green' ), 'five highlight classes (blue/red/yellow/pink/green)' );
+	ok( $classes === array( 'tbt-hl-blue', 'tbt-hl-red', 'tbt-hl-yellow', 'tbt-hl-pink', 'tbt-hl-green', 'tbt-answer-hidden' ), 'five highlight classes (blue/red/yellow/pink/green) + hidden answer' );
 
 	$img_classes = TBT_Notes_Sanitizer::allowed_image_classes();
 	ok( $img_classes === array( 'tbt-notes-image' ), 'one approved image class (tbt-notes-image)' );
@@ -2072,6 +2072,34 @@ function test_examples_card_prompt() {
 	ok( contains( $full, 'Do not reuse any real person, place or work' ), 'used section asks for no reuse' );
 }
 test_examples_card_prompt();
+
+echo "AI Quick Note — Example layout + Grammar answers:\n";
+function test_ai_example_layout() {
+	$numbered = "## SERENDIPITY\n1. Alexander Fleming discovered penicillin by **serendipity**.\n2. In Venice, tourists experience serendipity in hidden alleys.\n3. Kat found her keys by Serendipity.";
+	$out = TBT_Notes_AI_Quick_Note::format_examples( $numbered, 'serendipity' );
+	ok( "## SERENDIPITY\n> Alexander Fleming discovered penicillin by **serendipity**.\n> In Venice, tourists experience **serendipity** in hidden alleys.\n> Kat found her keys by **Serendipity**." === $out, 'numbered list becomes heading + quotes, term bolded' );
+
+	$bare = TBT_Notes_AI_Quick_Note::format_examples( "Examples:\n- She was **reluctant** to leave.\n> He felt reluctant.", 'reluctant' );
+	ok( "## RELUCTANT\n> She was **reluctant** to leave.\n> He felt **reluctant**." === $bare, 'no heading: term used, labels and markers stripped' );
+
+	$word = TBT_Notes_AI_Quick_Note::format_examples( "## CAT\n> The category is wide.", 'cat' );
+	ok( "## CAT\n> The category is wide." === $word, 'term is only bolded as a whole word' );
+
+	$empty = TBT_Notes_AI_Quick_Note::format_examples( "## ONLY A HEADING", 'x' );
+	ok( "## ONLY A HEADING" === $empty, 'no sentences: answer left as it was (fail open)' );
+
+	$ex = call_ai_static( 'build_user_prompt', array( array( 'prompt' => 'reluctant', 'preset' => 'example' ) ) );
+	ok( contains( $ex, 'prefixed with "> "' ) && contains( $ex, 'in bold' ), 'example prompt asks for bold quotes' );
+
+	$gr = call_ai_static( 'build_user_prompt', array( array( 'prompt' => 'used to', 'preset' => 'grammar' ) ) );
+	ok( contains( $gr, 'exactly 5 short' ), 'grammar asks for 5 practice items' );
+	ok( contains( $gr, 'all five answers' ), 'grammar answers line covers all five' );
+
+	$kept = call_normalize( '<p><strong>Answers:</strong> <span class="tbt-answer-hidden is-shown">1. a, 2. b</span></p>' );
+	ok( contains( $kept, 'class="tbt-answer-hidden"' ), 'hidden-answer class survives save' );
+	ok( ! contains( $kept, 'is-shown' ), 'runtime is-shown never saves' );
+}
+test_ai_example_layout();
 
 echo "Example sentences — AI shortcut prompts:\n";
 function test_examples_ai_prompts() {
