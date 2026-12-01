@@ -548,7 +548,7 @@ function test_allowlist() {
 	ok( isset( $allowed['blockquote'] ), 'blockquote allowed' );
 
 	$classes = TBT_Notes_Sanitizer::allowed_classes();
-	ok( $classes === array( 'tbt-hl-blue', 'tbt-hl-red', 'tbt-hl-yellow', 'tbt-hl-pink', 'tbt-hl-green', 'tbt-answer-hidden' ), 'five highlight classes (blue/red/yellow/pink/green) + hidden answer' );
+	ok( $classes === array( 'tbt-hl-blue', 'tbt-hl-red', 'tbt-hl-yellow', 'tbt-hl-pink', 'tbt-hl-green', 'tbt-answer-hidden', 'tbt-answer-gap' ), 'five highlight classes (blue/red/yellow/pink/green) + hidden answer + exercise gap' );
 
 	$img_classes = TBT_Notes_Sanitizer::allowed_image_classes();
 	ok( $img_classes === array( 'tbt-notes-image' ), 'one approved image class (tbt-notes-image)' );
@@ -1499,8 +1499,8 @@ function test_ai_presets() {
 	foreach ( $choices as $c ) {
 		$keys[] = $c['key'];
 	}
-	$expected = array( 'define', 'translate', 'example', 'grammar', 'compare', 'thesaurus', 'collocations' );
-	ok( $keys === $expected, 'all seven preset choices are exposed in order' );
+	$expected = array( 'define', 'translate', 'example', 'grammar', 'compare', 'thesaurus', 'collocations', 'exercise' );
+	ok( $keys === $expected, 'all eight preset choices are exposed in order' );
 
 	ok( call_ai_static( 'normalize_preset', array( 'Define' ) ) === 'define', 'preset keys are case-insensitive' );
 	ok( call_ai_static( 'normalize_preset', array( '  thesaurus ' ) ) === 'thesaurus', 'preset keys are trimmed' );
@@ -2125,6 +2125,72 @@ function test_examples_ai_prompts() {
 	}
 }
 test_examples_ai_prompts();
+
+echo "AI Exercise:\n";
+function test_ai_exercise() {
+	$q = 'TBT_Notes_AI_Quick_Note';
+
+	ok( 'B2' === $q::exercise_level( 'b2' ), 'exercise_level: b2 → B2' );
+	foreach ( array( 'C2', '', 'B1/B2' ) as $v ) {
+		ok( 'B1' === $q::exercise_level( $v ), sprintf( 'exercise_level: "%s" → B1', $v ) );
+	}
+
+	ok( 'story' === $q::exercise_type( 'Story' ), 'exercise_type: Story → story' );
+	ok( 'items' === $q::exercise_type( 'transform' ), 'exercise_type: transform → items' );
+
+	ok( 3 === $q::exercise_count( 2 ), 'exercise_count: 2 → 3' );
+	ok( 9 === $q::exercise_count( 12 ), 'exercise_count: 12 → 9' );
+	ok( 6 === $q::exercise_count( 'x' ), 'exercise_count: x → 6' );
+	ok( 7 === $q::exercise_count( '7' ), "exercise_count: '7' → 7" );
+
+	$raw = "## PAST SIMPLE OR PAST CONTINUOUS\n"
+		. "*Put the verbs in brackets into the past simple or the past continuous.*\n"
+		. "▶ Example: I {{was reading}} (read) when you called.\n"
+		. "1. I {{was cooking}} (cook) dinner when the phone rang.\n"
+		. "2. Sven {{broke}} (break) his arm while he was skiing.\n\n\n\n"
+		. "**Answers:** 1. went, 2. broke\n"
+		. "Key: 1. was cooking";
+	$out = $q::format_exercise( $raw );
+	ok( ! contains( $out, 'Answers:' ), 'format_exercise removes the **Answers:** line' );
+	ok( ! contains( $out, 'Key:' ), 'format_exercise removes the Key: line' );
+	ok( ! contains( $out, '▶' ) && ! contains( $out, 'was reading' ), 'format_exercise removes the ▶ example line' );
+	ok( contains( $out, '{{was cooking}}' ) && contains( $out, '{{broke}}' ), 'format_exercise keeps every gap token' );
+	ok( 0 === strpos( $out, '## PAST SIMPLE OR PAST CONTINUOUS' ), 'format_exercise keeps the heading' );
+	ok( ! contains( $out, "\n\n\n" ), 'format_exercise collapses blank-line runs' );
+	$plain = "## NO GAPS\nAnswers: 1. x";
+	ok( $plain === $q::format_exercise( $plain ), 'format_exercise: no tokens → unchanged' );
+
+	$choices = $q::preset_choices();
+	$last    = end( $choices );
+	ok( 'exercise' === $last['key'], 'preset_choices() ends with exercise' );
+	ok( in_array( 'tbt-answer-gap', TBT_Notes_Sanitizer::allowed_classes(), true ), 'allowed_classes() contains tbt-answer-gap' );
+	$gap = call_normalize( '<ol><li>I <span class="tbt-answer-gap is-shown">was cooking</span> (cook) dinner.</li></ol>' );
+	ok( contains( $gap, 'class="tbt-answer-gap"' ), 'exercise gap class survives save' );
+	ok( ! contains( $gap, 'is-shown' ), 'a shown gap saves hidden' );
+
+	$dlg = call_ai_static( 'build_user_prompt', array( array(
+		'prompt'         => 'past simple vs past continuous',
+		'preset'         => 'exercise',
+		'exercise_type'  => 'dialogue',
+		'exercise_count' => '5',
+	) ) );
+	ok( contains( $dlg, 'exactly 5 gaps' ), 'exercise dialogue prompt asks for exactly 5 gaps' );
+	ok( contains( $dlg, 'Alita, Pete, Sven, Kat' ), 'exercise dialogue prompt names the characters' );
+	ok( contains( $dlg, 'double curly braces' ), 'exercise prompt carries the base text' );
+	ok( ! contains( $dlg, 'Meaning first' ), 'exercise gets no shared example rules' );
+
+	$items = call_ai_static( 'build_user_prompt', array( array(
+		'prompt'         => 'articles',
+		'preset'         => 'exercise',
+		'exercise_type'  => 'items',
+		'exercise_count' => '4',
+	) ) );
+	ok( contains( $items, 'exactly 4 numbered sentences' ), 'exercise items prompt asks for exactly 4 numbered sentences' );
+
+	$story = call_ai_static( 'build_user_prompt', array( array( 'prompt' => 'x', 'preset' => 'exercise', 'exercise_type' => 'story' ) ) );
+	ok( contains( $story, 'single paragraph' ) && contains( $story, 'exactly 6 gaps' ), 'exercise story prompt defaults to 6 gaps' );
+}
+test_ai_exercise();
 
 /* ----------------------------------------------------------------- Summary */
 

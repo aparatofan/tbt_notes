@@ -1574,6 +1574,8 @@ class TBT_Notes_REST {
 				'selected_text' => (string) $request->get_param( 'selectedText' ),
 				'note_title'    => (string) $request->get_param( 'noteTitle' ),
 				'note_context'  => (string) $request->get_param( 'noteContext' ),
+				'exercise_type'  => (string) $request->get_param( 'exerciseType' ),
+				'exercise_count' => (string) $request->get_param( 'exerciseCount' ),
 			)
 		);
 
