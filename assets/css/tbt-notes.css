@@ -2998,10 +2998,8 @@ body.tbt-notes-open {
 	}
 }
 
-/* Exercise gap (AI Exercise "{{answer}}"): the answer sits blurred inside a
-   dotted gap and is revealed one gap at a time. The blur is a text-shadow on
-   transparent text, so the line around it stays sharp. "is-shown" is runtime
-   only, like .tbt-answer-hidden. */
+/* Exercise gap (AI Exercise "{{answer}}"): a dotted gap, revealed one gap at
+   a time. "is-shown" is runtime only, like .tbt-answer-hidden. */
 .tbt-notes-app .tbt-answer-gap,
 .tbt-notes-read .tbt-answer-gap,
 .ql-editor .tbt-answer-gap {
@@ -3012,10 +3010,21 @@ body.tbt-notes-open {
 	line-height: 1.25;
 	border-bottom: 2px dotted var(--tbtn-muted);
 	border-radius: 2px;
-	color: transparent;
-	text-shadow: 0 0 7px rgba( 17, 52, 107, 0.75 );
 	cursor: pointer;
-	transition: color 0.15s ease, text-shadow 0.15s ease;
+	transition: color 0.15s ease;
+}
+
+/* Hidden gap: one fixed-width empty line, so the answer's length and word
+   count never show. overflow: clip (not hidden) keeps the baseline aligned. */
+.tbt-notes-app .tbt-answer-gap:not(.is-shown),
+.tbt-notes-read .tbt-answer-gap:not(.is-shown),
+.ql-editor .tbt-answer-gap:not(.is-shown) {
+	width: 6em;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: clip;
+	color: transparent;
+	text-shadow: none;
 }
 
 .tbt-notes-app .tbt-answer-gap:hover,
