@@ -4432,11 +4432,12 @@
 			} ),
 		} );
 		window.Quill.register( HighlightClass, true );
-		// Hidden answer: class "tbt-answer-hidden" (prefix + '-' + value). Set by
-		// the AI Grammar "Answers:" line; revealed by a click (wireAnswerReveal).
+		// Hidden answers: class "tbt-answer-<value>" (prefix + '-' + value).
+		// "hidden" is the AI Grammar "Answers:" line (revealed as a whole line);
+		// "gap" is one AI Exercise gap (revealed on its own). See wireAnswerReveal.
 		var AnswerClass = new Parchment.ClassAttributor( 'answer', 'tbt-answer', {
 			scope: Parchment.Scope.INLINE,
-			whitelist: [ 'hidden' ],
+			whitelist: [ 'hidden', 'gap' ],
 		} );
 		window.Quill.register( AnswerClass, true );
 		highlightRegistered = true;
@@ -4445,7 +4446,8 @@
 	/**
 	 * Click (or Enter/Space in the read view) on a hidden answer shows it;
 	 * another click hides it again. Every hidden piece in the same line toggles
-	 * together, so an answer Quill split over formatting reveals as one.
+	 * together, so an answer Quill split over formatting reveals as one. An
+	 * Exercise gap (.tbt-answer-gap) toggles only itself.
 	 *
 	 * The shown state is a runtime class only ("is-shown"): the sanitiser's
 	 * class allowlist drops it on save, and Quill ignores it (not a format), so
@@ -4457,10 +4459,16 @@
 	 */
 	function wireAnswerReveal( root, editable ) {
 		var BLOCKS = 'p, li, blockquote, h1, h2, h3, h4, h5, h6';
+		var TARGETS = '.tbt-answer-hidden, .tbt-answer-gap';
 
 		function toggle( target ) {
-			var line = target.closest( BLOCKS ) || root;
-			var parts = line.querySelectorAll( '.tbt-answer-hidden' );
+			var parts;
+			if ( target.classList.contains( 'tbt-answer-gap' ) ) {
+				parts = [ target ];
+			} else {
+				var line = target.closest( BLOCKS ) || root;
+				parts = line.querySelectorAll( '.tbt-answer-hidden' );
+			}
 			var show = ! target.classList.contains( 'is-shown' );
 			Array.prototype.forEach.call( parts, function ( p ) {
 				p.classList.toggle( 'is-shown', show );
@@ -4471,7 +4479,7 @@
 		}
 
 		if ( ! editable ) {
-			Array.prototype.forEach.call( root.querySelectorAll( '.tbt-answer-hidden' ), function ( p ) {
+			Array.prototype.forEach.call( root.querySelectorAll( TARGETS ), function ( p ) {
 				p.setAttribute( 'role', 'button' );
 				p.setAttribute( 'tabindex', '0' );
 				p.setAttribute( 'aria-pressed', 'false' );
@@ -4487,7 +4495,7 @@
 
 		if ( ! editable ) {
 			root.addEventListener( 'keydown', function ( e ) {
-				var target = e.target && e.target.closest ? e.target.closest( '.tbt-answer-hidden' ) : null;
+				var target = e.target && e.target.closest ? e.target.closest( TARGETS ) : null;
 				if ( target && ( 'Enter' === e.key || ' ' === e.key ) ) {
 					e.preventDefault();
 					toggle( target );
@@ -4496,7 +4504,7 @@
 		}
 
 		root.addEventListener( 'click', function ( e ) {
-			var target = e.target && e.target.closest ? e.target.closest( '.tbt-answer-hidden' ) : null;
+			var target = e.target && e.target.closest ? e.target.closest( TARGETS ) : null;
 			if ( ! target || ! root.contains( target ) ) {
 				return;
 			}
@@ -5192,6 +5200,37 @@
 				quill.format( 'answer', false, 'api' );
 			}
 		} );
+		// Quill also carries an inline format onto text typed at its right edge.
+		// For an Exercise gap that would blur whatever follows, so text inserted
+		// right after a gap (gap before it, no gap after it) leaves the gap.
+		// Retyping a whole selected gap has no gap before it, so it stays one.
+		quill.on( 'text-change', function ( delta, oldDelta, source ) {
+			if ( 'user' !== source ) {
+				return;
+			}
+			var index = 0;
+			var fixes = [];
+			delta.ops.forEach( function ( op ) {
+				if ( typeof op.retain === 'number' ) {
+					index += op.retain;
+				} else if ( typeof op.insert === 'string' ) {
+					var len = op.insert.length;
+					if ( op.attributes && 'gap' === op.attributes.answer ) {
+						fixes.push( [ index, len ] );
+					}
+					index += len;
+				}
+			} );
+			fixes.forEach( function ( f ) {
+				var at = f[ 0 ];
+				var len = f[ 1 ];
+				var before = at > 0 ? quill.getFormat( at - 1, 1 ).answer : null;
+				var after = quill.getFormat( at + len, 1 ).answer;
+				if ( 'gap' === before && 'gap' !== after ) {
+					quill.formatText( at, len, 'answer', false, 'api' );
+				}
+			} );
+		} );
 
 		var saver = createSaver( lesson, indicator );
 		activeSaver = saver;
@@ -5626,6 +5665,8 @@
 		 */
 		function inline( s ) {
 			return escapeHtml( s )
+				// Exercise gap token "{{answer}}": a blurred gap, revealed by a click.
+				.replace( /\{\{([^{}\n]+?)\}\}/g, '<span class="tbt-answer-gap">$1</span>' )
 				.replace( /\*\*([^*]+)\*\*/g, '<strong>$1</strong>' )
 				.replace( /(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>' );
 		}
@@ -5720,6 +5761,11 @@
 		var responseText = null;
 		var submitBtn = null;
 		var presetButtons = [];
+		var exRow = null;        // Exercise options row (shown only for Exercise).
+		var exLevel = null;
+		var exType = null;
+		var exCount = null;
+		var exCountLabel = null;
 		var insertIndex = 0;     // Where Insert will drop the answer.
 		var activePreset = '';   // Currently selected preset key, or ''.
 		var busy = false;        // A request is in flight.
@@ -5763,6 +5809,8 @@
 				} );
 				panel.appendChild( presetRow );
 			}
+
+			buildExerciseRow();
 
 			// Prompt input + submit.
 			var inputRow = el( 'div', 'tbt-ai-input-row' );
@@ -5821,6 +5869,84 @@
 			quillWrap.appendChild( panel );
 		}
 
+		/**
+		 * Remembered Exercise options. Storage can be unavailable (private
+		 * mode, blocked site data), so every access is guarded.
+		 */
+		function exRead( key, allowed, fallback ) {
+			var v = null;
+			try {
+				v = window.localStorage.getItem( key );
+			} catch ( e ) {
+				v = null;
+			}
+			return allowed.indexOf( v ) !== -1 ? v : fallback;
+		}
+
+		function exWrite( key, value ) {
+			try {
+				window.localStorage.setItem( key, value );
+			} catch ( e ) {
+				// Not remembered this time; the select still works.
+			}
+		}
+
+		function exField( id, label, options, value, storeKey ) {
+			var field = el( 'div', 'tbt-ai-exercise__field' );
+			var lab = el( 'label', 'tbt-ai-exercise__label', label );
+			lab.setAttribute( 'for', id );
+			var sel = el( 'select', 'tbt-ai-exercise__select' );
+			sel.id = id;
+			options.forEach( function ( o ) {
+				var opt = document.createElement( 'option' );
+				opt.value = o[ 0 ];
+				opt.textContent = o[ 1 ];
+				sel.appendChild( opt );
+			} );
+			sel.value = value;
+			sel.addEventListener( 'change', function () {
+				exWrite( storeKey, sel.value );
+			} );
+			field.appendChild( lab );
+			field.appendChild( sel );
+			exRow.appendChild( field );
+			return { select: sel, label: lab };
+		}
+
+		function syncCountLabel() {
+			exCountLabel.textContent = 'items' === exType.value
+				? t( 'aiExCountItems', 'Items' )
+				: t( 'aiExCountGaps', 'Gaps' );
+		}
+
+		function buildExerciseRow() {
+			exRow = el( 'div', 'tbt-ai-exercise' );
+			exRow.hidden = true;
+
+			var levels = [ 'A1', 'A2', 'B1', 'B2', 'C1' ];
+			exLevel = exField( 'tbt-ai-ex-level', t( 'aiExLevel', 'Level' ), levels.map( function ( l ) {
+				return [ l, l ];
+			} ), exRead( 'tbtn_ai_ex_level', levels, 'B1' ), 'tbtn_ai_ex_level' ).select;
+
+			exType = exField( 'tbt-ai-ex-type', t( 'aiExType', 'Type' ), [
+				[ 'items', t( 'aiExItems', 'Items' ) ],
+				[ 'dialogue', t( 'aiExDialogue', 'Dialogue' ) ],
+				[ 'story', t( 'aiExStory', 'Story' ) ],
+			], exRead( 'tbtn_ai_ex_type', [ 'items', 'dialogue', 'story' ], 'items' ), 'tbtn_ai_ex_type' ).select;
+
+			var counts = [ '3', '4', '5', '6', '7', '8', '9' ];
+			var count = exField( 'tbt-ai-ex-count', t( 'aiExCountItems', 'Items' ), counts.map( function ( c ) {
+				return [ c, c ];
+			} ), exRead( 'tbtn_ai_ex_count', counts, '6' ), 'tbtn_ai_ex_count' );
+			exCount = count.select;
+			exCountLabel = count.label;
+
+			exType.addEventListener( 'change', syncCountLabel );
+			syncCountLabel();
+
+			panel.appendChild( exRow );
+		}
+
 		function setPreset( key ) {
 			activePreset = key || '';
 			presetButtons.forEach( function ( b ) {
@@ -5830,6 +5956,15 @@
 					b.classList.remove( 'is-active' );
 				}
 			} );
+			var isExercise = 'exercise' === activePreset;
+			if ( exRow ) {
+				exRow.hidden = ! isExercise;
+			}
+			if ( input ) {
+				input.placeholder = isExercise
+					? t( 'aiExPlaceholder', 'What should the student practise? e.g. past simple vs past continuous' )
+					: t( 'aiPlaceholder', 'Ask AI…' );
+			}
 		}
 
 		function showStatus( msg, isError ) {
@@ -5932,7 +6067,9 @@
 			}
 			var prompt = input.value.trim();
 			if ( ! prompt ) {
-				showStatus( t( 'aiEmptyPrompt', 'Please type a prompt for the AI.' ), true );
+				showStatus( 'exercise' === activePreset
+					? t( 'aiExEmpty', 'Type what the student should practise.' )
+					: t( 'aiEmptyPrompt', 'Please type a prompt for the AI.' ), true );
 				input.focus();
 				return;
 			}
@@ -5946,6 +6083,13 @@
 			var payload = { prompt: prompt };
 			if ( activePreset ) {
 				payload.preset = activePreset;
+			}
+			// Exercise options are read at send time, so Regenerate resends the
+			// current values.
+			if ( 'exercise' === activePreset && exRow ) {
+				payload.level = exLevel.value;
+				payload.exerciseType = exType.value;
+				payload.exerciseCount = exCount.value;
 			}
 
 			api( 'POST', 'ai-quick-note', payload ).then( function ( data ) {

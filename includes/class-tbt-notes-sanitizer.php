@@ -47,6 +47,8 @@ class TBT_Notes_Sanitizer {
 			'tbt-hl-green',
 			// Hidden answer (AI Grammar "Your turn"), revealed by a click.
 			'tbt-answer-hidden',
+			// AI Exercise gap, revealed by a click.
+			'tbt-answer-gap',
 		);
 	}
 

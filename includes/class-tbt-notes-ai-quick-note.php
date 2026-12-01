@@ -231,7 +231,117 @@ class TBT_Notes_AI_Quick_Note {
 				. 'Use B2/C1 British English and focus on natural, everyday usage. '
 				. 'Do not number the collocations. '
 				. 'Do not add a label, a translation, or any other section.',
+
+			// Base text only; build_user_prompt() appends the type part (Items,
+			// Dialogue or Story) with the requested count.
+			'exercise'  => 'Write a short practice exercise for an English lesson on the language point in the '
+				. "teacher's request. The student will say the answers aloud. Use British English, and keep "
+				. 'vocabulary and sentence length at the requested CEFR level. '
+				. 'Begin with a level-2 heading (##) naming the language point in capitals. '
+				. 'Then one instruction line in italics (wrapped in single asterisks), for example '
+				. '*Put the verbs in brackets into the past simple or the past continuous.* '
+				. 'Write every answer inside double curly braces exactly where the gap is, for example: '
+				. 'I {{was cooking}} (cook) dinner when the phone rang. '
+				. 'Every gap tests the language point. The rest of the text gives the context needed to choose '
+				. 'the answer, so only one answer is correct; if two are genuinely correct, write both inside '
+				. 'the braces separated by " / ". '
+				. 'When the student must choose the form of a given word, put the base word in brackets '
+				. 'straight after the gap, for example {{was cooking}} (cook), {{didn\'t hear}} (not hear), '
+				. '{{were you doing}} (you / do). When the student must supply the word itself (articles, '
+				. 'prepositions, question words), give no brackets. '
+				. 'Do not give a worked example. '
+				. 'Do not add an answer key, a list of answers, explanations or any other section. '
+				. 'Do not name real people.',
 		);
+	}
+
+	/**
+	 * Type part of the Exercise instruction, with the count filled in.
+	 *
+	 * @param string $type  Normalised exercise type.
+	 * @param int    $count Normalised item/gap count.
+	 * @return string
+	 */
+	protected static function exercise_type_instruction( $type, $count ) {
+		$n = (string) (int) $count;
+		switch ( $type ) {
+			case 'dialogue':
+				return 'Write one natural dialogue of 6 to 12 lines between two of these characters: '
+					. 'Alita, Pete, Sven, Kat. Put each line on its own line, starting with the speaker\'s name '
+					. 'in bold followed by a colon, for example **Pete:** '
+					. 'Include exactly ' . $n . ' gaps in total. Number them in order, writing **(1)**, **(2)** '
+					. 'and so on just before each gap, for example **(1)** {{was barking}} (bark).';
+			case 'story':
+				return 'Write one short connected story as a single paragraph about one of these characters: '
+					. 'Alita, Pete, Sven, Kat. Include exactly ' . $n . ' gaps. Number them in order, writing '
+					. '**(1)**, **(2)** and so on just before each gap.';
+			default:
+				return 'Write exactly ' . $n . ' numbered sentences ("1. ", "2. ", …), each about a different '
+					. 'everyday situation, each with exactly one gap.';
+		}
+	}
+
+	/**
+	 * Exercise level: A1–C1 (case-insensitive, returned upper-case), else B1.
+	 *
+	 * @param mixed $v Raw value.
+	 * @return string
+	 */
+	public static function exercise_level( $v ) {
+		$v = is_scalar( $v ) ? strtoupper( trim( (string) $v ) ) : '';
+		return in_array( $v, array( 'A1', 'A2', 'B1', 'B2', 'C1' ), true ) ? $v : 'B1';
+	}
+
+	/**
+	 * Exercise type: items, dialogue or story, else items.
+	 *
+	 * @param mixed $v Raw value.
+	 * @return string
+	 */
+	public static function exercise_type( $v ) {
+		$v = is_scalar( $v ) ? strtolower( trim( (string) $v ) ) : '';
+		return in_array( $v, array( 'items', 'dialogue', 'story' ), true ) ? $v : 'items';
+	}
+
+	/**
+	 * Exercise count: an integer clamped to 3–9; non-numeric → 6.
+	 *
+	 * @param mixed $v Raw value.
+	 * @return int
+	 */
+	public static function exercise_count( $v ) {
+		if ( ! is_scalar( $v ) || ! is_numeric( trim( (string) $v ) ) ) {
+			return 6;
+		}
+		return max( 3, min( 9, (int) trim( (string) $v ) ) );
+	}
+
+	/**
+	 * Tidy an Exercise answer: drop any answer key or worked example the model
+	 * added anyway, and collapse runs of blank lines. An answer with no {{…}}
+	 * gap token is returned unchanged (fail open).
+	 *
+	 * @param string $answer Cleaned model answer (Markdown).
+	 * @return string
+	 */
+	public static function format_exercise( $answer ) {
+		$answer = (string) $answer;
+		if ( ! preg_match( '/\{\{[^{}\n]+?\}\}/u', $answer ) ) {
+			return $answer;
+		}
+		$out = array();
+		foreach ( preg_split( '/\r?\n/', $answer ) as $line ) {
+			// Strip leading emphasis, heading, quote and list markers before testing.
+			$probe = (string) preg_replace( '/^(?:[\s*#>]|[-•]\s|\d+[.)]\s)+/u', '', $line );
+			if ( preg_match( '/^(?:answers?|answer key|key)\s*\**\s*:/iu', $probe )
+				|| preg_match( '/^(?:▶|example\s*\**\s*:)/iu', $probe ) ) {
+				continue;
+			}
+			$out[] = $line;
+		}
+		$text = implode( "\n", $out );
+		$text = (string) preg_replace( '/\n{3,}/', "\n\n", $text );
+		return trim( $text );
 	}
 
 	/**
@@ -268,6 +378,10 @@ class TBT_Notes_AI_Quick_Note {
 			array(
 				'key'   => 'collocations',
 				'label' => __( 'Collocations', 'tbt-notes' ),
+			),
+			array(
+				'key'   => 'exercise',
+				'label' => __( 'Exercise', 'tbt-notes' ),
 			),
 		);
 	}
@@ -468,6 +582,13 @@ class TBT_Notes_AI_Quick_Note {
 			$instructions = self::preset_instructions();
 			$parts[]      = $instructions[ $preset ];
 
+			if ( 'exercise' === $preset ) {
+				$parts[] = self::exercise_type_instruction(
+					self::exercise_type( isset( $args['exercise_type'] ) ? $args['exercise_type'] : '' ),
+					self::exercise_count( isset( $args['exercise_count'] ) ? $args['exercise_count'] : '' )
+				);
+			}
+
 			// Shortcuts that write example sentences also get the example rules.
 			if ( isset( self::$example_counts[ $preset ] ) ) {
 				$n = self::$example_counts[ $preset ];
@@ -516,6 +637,8 @@ class TBT_Notes_AI_Quick_Note {
 	 *     @type string $selected_text Optional. Text the teacher selected in the note.
 	 *     @type string $note_title    Optional. The lesson title for context.
 	 *     @type string $note_context  Optional. Surrounding note text for context.
+	 *     @type string $exercise_type  Optional. Exercise only: items, dialogue or story.
+	 *     @type string $exercise_count Optional. Exercise only: number of items/gaps (3–9).
 	 * }
 	 * @return array|WP_Error array{ answer:string } on success.
 	 */
@@ -537,7 +660,11 @@ class TBT_Notes_AI_Quick_Note {
 			return $rate;
 		}
 
-		$level = isset( $args['level'] ) ? (string) $args['level'] : self::DEFAULT_LEVEL;
+		$preset = self::normalize_preset( isset( $args['preset'] ) ? $args['preset'] : '' );
+		$level  = isset( $args['level'] ) ? (string) $args['level'] : self::DEFAULT_LEVEL;
+		if ( 'exercise' === $preset ) {
+			$level = self::exercise_level( $level );
+		}
 
 		$user_prompt = self::build_user_prompt(
 			array(
@@ -546,6 +673,8 @@ class TBT_Notes_AI_Quick_Note {
 				'selected_text' => self::trim_context( isset( $args['selected_text'] ) ? $args['selected_text'] : '', self::MAX_CONTEXT_LENGTH ),
 				'note_title'    => isset( $args['note_title'] ) ? $args['note_title'] : '',
 				'note_context'  => self::trim_context( isset( $args['note_context'] ) ? $args['note_context'] : '', self::MAX_CONTEXT_LENGTH ),
+				'exercise_type'  => isset( $args['exercise_type'] ) ? $args['exercise_type'] : '',
+				'exercise_count' => isset( $args['exercise_count'] ) ? $args['exercise_count'] : '',
 			)
 		);
 
@@ -559,9 +688,14 @@ class TBT_Notes_AI_Quick_Note {
 
 		// Example sentences always come out in the same layout, whatever the
 		// model returned: heading, then one quote per sentence, term in bold.
-		if ( 'example' === self::normalize_preset( isset( $args['preset'] ) ? $args['preset'] : '' ) ) {
+		if ( 'example' === $preset ) {
 			$selected = self::trim_context( isset( $args['selected_text'] ) ? $args['selected_text'] : '', 80 );
 			$answer   = self::format_examples( $answer, '' !== $selected ? $selected : $prompt );
+		}
+
+		// Exercise: no answer key, no worked example.
+		if ( 'exercise' === $preset ) {
+			$answer = self::format_exercise( $answer );
 		}
 
 		return array( 'answer' => $answer );

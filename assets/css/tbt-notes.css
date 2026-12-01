@@ -2998,6 +2998,54 @@ body.tbt-notes-open {
 	}
 }
 
+/* Exercise gap (AI Exercise "{{answer}}"): the answer sits blurred inside a
+   dotted gap and is revealed one gap at a time. The blur is a text-shadow on
+   transparent text, so the line around it stays sharp. "is-shown" is runtime
+   only, like .tbt-answer-hidden. */
+.tbt-notes-app .tbt-answer-gap,
+.tbt-notes-read .tbt-answer-gap,
+.ql-editor .tbt-answer-gap {
+	display: inline-block;
+	min-width: 3.2em;
+	padding: 0 0.25em;
+	text-align: center;
+	line-height: 1.25;
+	border-bottom: 2px dotted var(--tbtn-muted);
+	border-radius: 2px;
+	color: transparent;
+	text-shadow: 0 0 7px rgba( 17, 52, 107, 0.75 );
+	cursor: pointer;
+	transition: color 0.15s ease, text-shadow 0.15s ease;
+}
+
+.tbt-notes-app .tbt-answer-gap:hover,
+.tbt-notes-read .tbt-answer-gap:hover,
+.ql-editor .tbt-answer-gap:hover {
+	background: var(--tbtn-hover);
+}
+
+.tbt-notes-app .tbt-answer-gap.is-shown,
+.tbt-notes-read .tbt-answer-gap.is-shown,
+.ql-editor .tbt-answer-gap.is-shown {
+	color: var(--tbt-blue, #0856c9);
+	text-shadow: none;
+	font-weight: 600;
+	border-bottom-color: var(--tbt-blue, #0856c9);
+}
+
+.tbt-notes-read .tbt-answer-gap:focus-visible {
+	outline: 2px solid var(--tbtn-accent);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tbt-notes-app .tbt-answer-gap,
+	.tbt-notes-read .tbt-answer-gap,
+	.ql-editor .tbt-answer-gap {
+		transition: none;
+	}
+}
+
 /* -------------------------------------------- Floating highlight popup (F3) */
 
 /* Shown just above a non-empty selection in the editor; positioned in JS and
@@ -3350,7 +3398,7 @@ body.tbt-notes-open {
 	position: absolute;
 	z-index: 5;
 	/* Wider, but never wider than the editor area or the viewport. */
-	width: min(600px, calc(100% - 24px));
+	width: min(720px, calc(100% - 24px));
 	max-width: calc(100vw - 24px);
 	box-sizing: border-box;
 	/* Stay inside the editor area; scroll internally if the content is tall. */
@@ -3419,6 +3467,49 @@ body.tbt-notes-open {
 	background: var(--tbtn-hover);
 }
 
+/* Exercise options (Level / Type / count): shown only while Exercise is the
+   active chip, between the chips and the prompt box. */
+.tbt-ai-exercise {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+	align-items: flex-end;
+	background: var(--tbtn-accent-soft);
+	border: 1px solid var(--tbtn-border);
+	border-radius: 8px;
+	padding: 8px 12px;
+}
+
+.tbt-ai-exercise[hidden] {
+	display: none;
+}
+
+.tbt-ai-exercise__field {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.tbt-ai-exercise__label {
+	font-size: 10px;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.6px;
+	color: var(--tbtn-muted);
+}
+
+.tbt-ai-exercise__select {
+	font: inherit;
+	font-size: 13px;
+	color: var(--tbtn-text);
+	background: #fff;
+	border: 1px solid var(--tbtn-border);
+	border-radius: 6px;
+	padding: 5px 8px;
+	min-width: 96px;
+	cursor: pointer;
+}
+
 .tbt-ai-preset.is-active {
 	background: var(--tbtn-accent);
 	border-color: var(--tbtn-accent);
@@ -3446,7 +3537,8 @@ body.tbt-notes-open {
 	background: #fff;
 }
 
-.tbt-ai-input:focus {
+.tbt-ai-input:focus,
+.tbt-ai-exercise__select:focus {
 	outline: none;
 	border-color: var(--tbtn-accent);
 	box-shadow: 0 0 0 2px var(--tbtn-accent-soft);
@@ -3966,6 +4058,17 @@ body.tbt-notes-open {
 		height: auto;
 		break-inside: avoid;
 		page-break-inside: avoid;
+	}
+
+	/* An Exercise gap prints as an empty dotted line, even if shown on screen. */
+	.tbt-notes-app .tbt-answer-gap,
+	.tbt-notes-app .tbt-answer-gap.is-shown,
+	.tbt-notes-read .tbt-answer-gap,
+	.tbt-notes-read .tbt-answer-gap.is-shown,
+	.ql-editor .tbt-answer-gap,
+	.ql-editor .tbt-answer-gap.is-shown {
+		color: transparent;
+		text-shadow: none;
 	}
 
 	.tbt-notes-print-head__class {
