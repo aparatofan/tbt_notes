@@ -99,7 +99,17 @@ class TBT_Notes_AI_Quick_Note {
 	 * @return bool
 	 */
 	public static function has_api_key() {
-		return '' !== self::api_key();
+		return self::uses_hub() || '' !== self::api_key();
+	}
+
+	/**
+	 * Whether TBT → AI Keys (TBT Hub 1.7.0+) holds a key for Ask AI. When it
+	 * does, every answer goes through Hub; otherwise the old path (1.25.0).
+	 *
+	 * @return bool
+	 */
+	public static function uses_hub() {
+		return class_exists( 'TBT_AI' ) && TBT_AI::has_key( 'notes_ask_ai' );
 	}
 
 	/**
@@ -108,6 +118,10 @@ class TBT_Notes_AI_Quick_Note {
 	 * @return string
 	 */
 	protected static function model() {
+		// The model chosen in TBT → AI Keys wins when Hub is in charge (1.25.0).
+		if ( self::uses_hub() && '' !== TBT_AI::model( 'notes_ask_ai' ) ) {
+			return TBT_AI::model( 'notes_ask_ai' );
+		}
 		$model = '';
 		if ( defined( 'TBT_AI_QUICK_NOTE_MODEL' ) ) {
 			$model = TBT_AI_QUICK_NOTE_MODEL;
@@ -651,7 +665,7 @@ class TBT_Notes_AI_Quick_Note {
 			return new WP_Error( 'tbt_ai_prompt_too_long', __( 'That prompt is too long. Please shorten it and try again.', 'tbt-notes' ), array( 'status' => 400 ) );
 		}
 
-		if ( '' === self::api_key() ) {
+		if ( ! self::uses_hub() && '' === self::api_key() ) {
 			return new WP_Error( 'tbt_ai_no_api_key', __( 'AI is not available at the moment. Please try again.', 'tbt-notes' ), array( 'status' => 500 ) );
 		}
 
@@ -715,6 +729,29 @@ class TBT_Notes_AI_Quick_Note {
 	protected static function call_openai( $system, $prompt ) {
 		$key   = self::api_key();
 		$model = self::model();
+
+		// TBT → AI Keys: own key and model, low reasoning effort (ignored by
+		// gpt-4.1-mini), the Anthropic backup and the spend log (1.25.0). The
+		// answer goes through the same parser, wrapped as a Responses body.
+		if ( self::uses_hub() ) {
+			$result = TBT_AI::text(
+				'notes_ask_ai',
+				array(
+					'system'        => $system,
+					'user'          => $prompt,
+					'max_tokens'    => 4096,
+					'timeout'       => 60,
+					'reasoning'     => 'low',
+					'default_model' => $model,
+				)
+			);
+			if ( is_wp_error( $result ) ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- diagnostics only; not exposed to the browser.
+				error_log( sprintf( '[TBT Notes] AI Quick Note via AI Keys failed: %s', $result->get_error_message() ) );
+				return new WP_Error( 'tbt_ai_api', __( 'AI is not available at the moment. Please try again.', 'tbt-notes' ), array( 'status' => 502 ) );
+			}
+			return self::parse_openai_response( wp_json_encode( array( 'output_text' => (string) $result['text'] ) ) );
+		}
 
 		$body = array(
 			'model' => $model,
