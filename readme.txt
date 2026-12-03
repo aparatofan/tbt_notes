@@ -49,6 +49,9 @@ No. The editor autosaves as the teacher types.
 
 == Changelog ==
 
+= 1.26.0 =
+* Pronunciation audio uses Notes' ElevenLabs key from TBT → AI Keys (TBT Hub 1.7.0) when one is set there; otherwise the TBT_NOTES_ELEVENLABS_API_KEY constant as before. Every ElevenLabs call is counted in AI Keys → Spend. Voice, model and cached audio unchanged.
+
 = 1.25.0 =
 * Ask AI and expression cards use TBT → AI Keys (TBT Hub 1.7.0) when their rows there have a key: own key and model, low reasoning effort, the Anthropic backup when OpenAI fails, every call in AI Keys → Spend. Same prompts, schema and parsing; without Hub or those keys the old constants and Responses API path run unchanged.
 * Expression cards: the default model (no constant, no AI Keys) is now gpt-5.6-luna; gpt-5.4-nano is shut off on 1 April 2027.

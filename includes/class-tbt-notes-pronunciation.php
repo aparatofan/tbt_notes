@@ -60,6 +60,11 @@ class TBT_Notes_Pronunciation {
 	 * @return string
 	 */
 	protected static function elevenlabs_api_key() {
+		// TBT → AI Keys (TBT Hub 1.7.0+): Notes' own ElevenLabs key there wins,
+		// so Notes audio is paid and counted separately (1.26.0).
+		if ( class_exists( 'TBT_AI' ) && '' !== TBT_AI::audio_key( 'notes' ) ) {
+			return TBT_AI::audio_key( 'notes' );
+		}
 		$key = defined( 'TBT_NOTES_ELEVENLABS_API_KEY' ) ? TBT_NOTES_ELEVENLABS_API_KEY : '';
 		/**
 		 * Filter the ElevenLabs API key (lets a Code Snippets plugin provide it).
@@ -68,6 +73,20 @@ class TBT_Notes_Pronunciation {
 		 */
 		$key = apply_filters( 'tbt_notes_elevenlabs_api_key', $key );
 		return is_string( $key ) ? trim( $key ) : '';
+	}
+
+	/**
+	 * Count one ElevenLabs call (characters sent) in TBT → AI Keys → Spend.
+	 * A no-op without TBT Hub 1.7.0+ (1.26.0).
+	 *
+	 * @param string $text Text sent.
+	 * @param bool   $ok   Whether audio came back.
+	 * @param int    $code HTTP status.
+	 */
+	protected static function log_audio( $text, $ok, $code ) {
+		if ( class_exists( 'TBT_AI' ) ) {
+			TBT_AI::log_audio( 'notes', function_exists( 'mb_strlen' ) ? mb_strlen( (string) $text, 'UTF-8' ) : strlen( (string) $text ), (bool) $ok, (int) $code, $ok ? '' : 'ElevenLabs HTTP ' . (int) $code );
+		}
 	}
 
 	/**
@@ -349,11 +368,13 @@ class TBT_Notes_Pronunciation {
 		);
 
 		if ( is_wp_error( $response ) ) {
+			self::log_audio( $norm, false, 0 );
 			return new WP_Error( 'tbt_notes_pron_http', __( 'Could not generate audio. Please try again.', 'tbt-notes' ), array( 'status' => 502 ) );
 		}
 
 		$code = (int) wp_remote_retrieve_response_code( $response );
 		$body = wp_remote_retrieve_body( $response );
+		self::log_audio( $norm, 200 === $code && '' !== $body, $code );
 		if ( 200 !== $code || '' === $body ) {
 			return new WP_Error( 'tbt_notes_pron_api', __( 'Could not generate audio. Please try again.', 'tbt-notes' ), array( 'status' => 502 ) );
 		}
