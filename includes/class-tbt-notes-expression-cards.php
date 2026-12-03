@@ -79,7 +79,17 @@ class TBT_Notes_Expression_Cards {
 	 * @return bool
 	 */
 	public static function has_api_key() {
-		return '' !== self::openai_api_key();
+		return self::uses_hub() || '' !== self::openai_api_key();
+	}
+
+	/**
+	 * Whether TBT → AI Keys (TBT Hub 1.7.0+) holds a key for expression cards.
+	 * When it does, generation goes through Hub; otherwise the old path (1.25.0).
+	 *
+	 * @return bool
+	 */
+	public static function uses_hub() {
+		return class_exists( 'TBT_AI' ) && TBT_AI::has_key( 'notes_cards' );
 	}
 
 	/**
@@ -89,14 +99,21 @@ class TBT_Notes_Expression_Cards {
 	 * @return string
 	 */
 	protected static function openai_model() {
-		$model = defined( 'TBT_NOTES_OPENAI_MODEL' ) ? TBT_NOTES_OPENAI_MODEL : 'gpt-5.4-nano';
+		// The model chosen in TBT → AI Keys wins when Hub is in charge, so the
+		// model stored on each card is the one actually asked (1.25.0).
+		if ( self::uses_hub() && '' !== TBT_AI::model( 'notes_cards' ) ) {
+			return TBT_AI::model( 'notes_cards' );
+		}
+		// gpt-5.4-nano is shut off on 1 April 2027; gpt-5.6-luna is the same
+		// tier (1.25.0). A TBT_NOTES_OPENAI_MODEL constant still wins.
+		$model = defined( 'TBT_NOTES_OPENAI_MODEL' ) ? TBT_NOTES_OPENAI_MODEL : 'gpt-5.6-luna';
 		/**
 		 * Filter the OpenAI model used for expression cards.
 		 *
 		 * @param string $model The model identifier.
 		 */
 		$model = apply_filters( 'tbt_notes_openai_model', $model );
-		return is_string( $model ) && '' !== trim( $model ) ? trim( $model ) : 'gpt-5.4-nano';
+		return is_string( $model ) && '' !== trim( $model ) ? trim( $model ) : 'gpt-5.6-luna';
 	}
 
 	/* --------------------------------------------------------------------- *
@@ -384,7 +401,7 @@ class TBT_Notes_Expression_Cards {
 		}
 
 		$key = self::openai_api_key();
-		if ( '' === $key ) {
+		if ( ! self::uses_hub() && '' === $key ) {
 			return new WP_Error( 'tbt_notes_no_api_key', __( 'OpenAI API key is not configured.', 'tbt-notes' ), array( 'status' => 500 ) );
 		}
 
@@ -611,6 +628,41 @@ class TBT_Notes_Expression_Cards {
 		return $prompt;
 	}
 
+	/** System text for the card request (shared by both paths). */
+	const SYSTEM_TEXT = 'You generate small English-Polish flashcards for adult Polish learners of English. Return only the required JSON fields. Follow the schema exactly.';
+
+	/**
+	 * The strict JSON schema for one card (shared by both paths).
+	 *
+	 * @return array
+	 */
+	protected static function schema() {
+		return array(
+			'type'                 => 'object',
+			'additionalProperties' => false,
+			'required'             => array( 'polish_translation', 'group', 'connector', 'example_sentence' ),
+			'properties'           => array(
+				'polish_translation' => array(
+					'type'        => 'string',
+					'description' => 'Natural Polish translation of the English expression in the given context.',
+				),
+				'group'              => array(
+					'type'        => 'string',
+					'enum'        => array( 'WORLD', 'EVERYDAY', 'PROFILE' ),
+					'description' => 'Plan first: the group this example belongs to.',
+				),
+				'connector'          => array(
+					'type'        => 'string',
+					'description' => 'Plan first: "none", or the one connector the example genuinely needs.',
+				),
+				'example_sentence'   => array(
+					'type'        => 'string',
+					'description' => 'One clear English example sentence at B1/B2 level.',
+				),
+			),
+		);
+	}
+
 	/**
 	 * Call the OpenAI Responses API with a strict JSON-schema structured output.
 	 *
@@ -624,6 +676,33 @@ class TBT_Notes_Expression_Cards {
 
 		$prompt = self::build_prompt( $payload_context );
 
+		// TBT → AI Keys: own key and model, low reasoning effort, the
+		// Anthropic backup and the spend log (1.25.0). The answer goes through
+		// the same parser, wrapped as a Responses body.
+		if ( self::uses_hub() ) {
+			$result = TBT_AI::text(
+				'notes_cards',
+				array(
+					'system'        => self::SYSTEM_TEXT,
+					'user'          => $prompt,
+					'max_tokens'    => 2000,
+					'json_schema'   => array(
+						'name'   => 'tbt_expression_card',
+						'schema' => self::schema(),
+					),
+					'timeout'       => 60,
+					'reasoning'     => 'low',
+					'default_model' => $model,
+				)
+			);
+			if ( is_wp_error( $result ) ) {
+				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- diagnostics only; not exposed to the browser.
+				error_log( sprintf( '[TBT Notes] Expression card via AI Keys failed: %s', $result->get_error_message() ) );
+				return new WP_Error( 'tbt_notes_expr_api', __( 'Could not generate the expression card. Please try again.', 'tbt-notes' ), array( 'status' => 502 ) );
+			}
+			return self::parse_openai_response( wp_json_encode( array( 'output_text' => (string) $result['text'] ) ) );
+		}
+
 		$body = array(
 			'model' => $model,
 			'input' => array(
@@ -632,7 +711,7 @@ class TBT_Notes_Expression_Cards {
 					'content' => array(
 						array(
 							'type' => 'input_text',
-							'text' => 'You generate small English-Polish flashcards for adult Polish learners of English. Return only the required JSON fields. Follow the schema exactly.',
+							'text' => self::SYSTEM_TEXT,
 						),
 					),
 				),
@@ -651,30 +730,7 @@ class TBT_Notes_Expression_Cards {
 					'type'                 => 'json_schema',
 					'name'                 => 'tbt_expression_card',
 					'strict'               => true,
-					'schema'               => array(
-						'type'                 => 'object',
-						'additionalProperties' => false,
-						'required'             => array( 'polish_translation', 'group', 'connector', 'example_sentence' ),
-						'properties'           => array(
-							'polish_translation' => array(
-								'type'        => 'string',
-								'description' => 'Natural Polish translation of the English expression in the given context.',
-							),
-							'group'              => array(
-								'type'        => 'string',
-								'enum'        => array( 'WORLD', 'EVERYDAY', 'PROFILE' ),
-								'description' => 'Plan first: the group this example belongs to.',
-							),
-							'connector'          => array(
-								'type'        => 'string',
-								'description' => 'Plan first: "none", or the one connector the example genuinely needs.',
-							),
-							'example_sentence'   => array(
-								'type'        => 'string',
-								'description' => 'One clear English example sentence at B1/B2 level.',
-							),
-						),
-					),
+					'schema'               => self::schema(),
 				),
 			),
 		);

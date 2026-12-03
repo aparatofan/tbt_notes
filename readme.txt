@@ -49,6 +49,10 @@ No. The editor autosaves as the teacher types.
 
 == Changelog ==
 
+= 1.25.0 =
+* Ask AI and expression cards use TBT → AI Keys (TBT Hub 1.7.0) when their rows there have a key: own key and model, low reasoning effort, the Anthropic backup when OpenAI fails, every call in AI Keys → Spend. Same prompts, schema and parsing; without Hub or those keys the old constants and Responses API path run unchanged.
+* Expression cards: the default model (no constant, no AI Keys) is now gpt-5.6-luna; gpt-5.4-nano is shut off on 1 April 2027.
+
 = 1.23.0 =
 * One-click filter chips replace the Show dropdown and colour squares in the teacher toolbar; a five-colour highlight pie in the margin replaces the armed-colour dot; Copy button on expression cards copies the example sentence.
 
