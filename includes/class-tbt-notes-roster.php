@@ -134,6 +134,9 @@ class TBT_Notes_Roster {
 	/**
 	 * May the current user see this student?
 	 *
+	 * Yes when the viewer can manage ANY of the classes she is in: a student
+	 * in two classes is visible to the teacher of either.
+	 *
 	 * A student who belongs to no class is visible to nobody, which is the
 	 * same answer the activity write route gives when it cannot resolve a
 	 * class: without a class there is no teacher to show the work to.
@@ -145,11 +148,13 @@ class TBT_Notes_Roster {
 		if ( $student_id <= 0 ) {
 			return false;
 		}
-		$class = TBT_Notes_DB::get_class_for_student( $student_id );
-		if ( ! $class ) {
-			return false;
+		$viewer = get_current_user_id();
+		foreach ( TBT_Notes_DB::get_classes_for_student( $student_id ) as $class ) {
+			if ( TBT_Notes_REST::user_can_manage_class( $class, $viewer ) ) {
+				return true;
+			}
 		}
-		return TBT_Notes_REST::user_can_manage_class( $class, get_current_user_id() );
+		return false;
 	}
 
 	/**

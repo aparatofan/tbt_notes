@@ -493,8 +493,8 @@ class TBT_Notes_REST {
 				$classes = TBT_Notes_DB::get_classes_for_teacher( get_current_user_id() );
 			}
 		} else {
-			$own     = TBT_Notes_DB::get_class_for_student( get_current_user_id() );
-			$classes = $own ? array( $own ) : array();
+			// Every class she belongs to, home class first.
+			$classes = TBT_Notes_DB::get_classes_for_student( get_current_user_id() );
 		}
 
 		return rest_ensure_response(
@@ -835,16 +835,25 @@ class TBT_Notes_REST {
 				continue;
 			}
 
-			$assigned_class_id = TBT_Notes_DB::get_class_id_of_student( $uid );
-			$assigned_class    = $assigned_class_id ? TBT_Notes_DB::get_class( $assigned_class_id ) : null;
+			// Every class she is in, home class first. assigned_class_* stay
+			// for older callers and name the home class.
+			$assigned_classes = array();
+			foreach ( TBT_Notes_DB::get_classes_for_student( $uid ) as $assigned ) {
+				$assigned_classes[] = array(
+					'id'    => (int) $assigned['id'],
+					'title' => (string) $assigned['title'],
+				);
+			}
+			$home = $assigned_classes ? $assigned_classes[0] : null;
 
 			$out[] = array(
 				'id'                  => $uid,
 				'name'                => $user->display_name ? $user->display_name : $user->user_login,
 				'username'            => $user->user_login,
 				'email'               => $user->user_email,
-				'assigned_class_id'   => $assigned_class_id ? $assigned_class_id : null,
-				'assigned_class_name' => $assigned_class ? $assigned_class['title'] : '',
+				'assigned_class_id'   => $home ? $home['id'] : null,
+				'assigned_class_name' => $home ? $home['title'] : '',
+				'assigned_classes'    => $assigned_classes,
 			);
 		}
 
@@ -964,21 +973,8 @@ class TBT_Notes_REST {
 			return new WP_Error( 'tbt_notes_invalid_student', __( 'That account manages notes and cannot be assigned as a student.', 'tbt-notes' ), array( 'status' => 400 ) );
 		}
 
-		// Enforce one class per student.
-		$existing = TBT_Notes_DB::get_class_id_of_student( $user_id );
-		if ( $existing && $existing !== $class_id ) {
-			$other = TBT_Notes_DB::get_class( $existing );
-			return new WP_Error(
-				'tbt_notes_student_taken',
-				sprintf(
-					/* translators: %s: class title. */
-					__( 'That student is already in another class (%s). Remove them there first.', 'tbt-notes' ),
-					$other && '' !== $other['title'] ? $other['title'] : __( 'Untitled', 'tbt-notes' )
-				),
-				array( 'status' => 409 )
-			);
-		}
-
+		// A student can be in several classes; her others are untouched, and
+		// adding her where she already is changes nothing.
 		TBT_Notes_DB::add_student_to_class( $class_id, $user_id );
 
 		return rest_ensure_response( array( 'students' => TBT_Notes_DB::get_students_for_class( $class_id ) ) );
@@ -1626,14 +1622,15 @@ class TBT_Notes_REST {
 			'title' => $class['title'],
 		);
 
-		// Only teachers need to see who is in a class. The class-card grid is a
-		// teacher-only surface, so the student/note counts ride along here.
+		// Only teachers need to see who is in a class, so the student list and
+		// count ride along for them alone. A student in several classes sees
+		// her own class cards, which carry the note count and nothing else.
 		if ( TBT_Notes_Capabilities::user_can_manage() ) {
 			$students             = TBT_Notes_DB::get_students_for_class( (int) $class['id'] );
 			$out['students']      = $students;
 			$out['student_count'] = count( $students );
-			$out['note_count']    = TBT_Notes_DB::count_lessons_for_class( (int) $class['id'] );
 		}
+		$out['note_count'] = TBT_Notes_DB::count_lessons_for_class( (int) $class['id'] );
 
 		return $out;
 	}

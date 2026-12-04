@@ -3,7 +3,7 @@
  * Plugin Name:       TBT Notes
  * Plugin URI:        https://thebluetree.example/
  * Description:       Per-class lesson notes for The Blue Tree. A teacher writes notes per class; each logged-in student sees only the notes for the class they are assigned to, in a slide-out side panel.
- * Version:           1.26.0
+ * Version:           1.27.0
  * Requires at least: 6.0
  * Requires PHP:      8.0
  * Author:            The Blue Tree
@@ -23,13 +23,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Plugin version. Bump on release.
  */
-define( 'TBT_NOTES_VERSION', '1.26.0' );
+define( 'TBT_NOTES_VERSION', '1.27.0' );
 
 /**
  * Database schema version. Bump when the table structure changes so that
  * activation/upgrade can run dbDelta again.
  */
-define( 'TBT_NOTES_DB_VERSION', '7' );
+define( 'TBT_NOTES_DB_VERSION', '8' );
 
 /**
  * Capability that gates all teacher/admin functionality (creating classes,
@@ -66,12 +66,17 @@ require_once TBT_NOTES_PLUGIN_DIR . 'includes/class-tbt-notes-plugin.php';
  * Activation: create tables and grant the capability to administrators.
  */
 function tbt_notes_activate() {
+	// Before install(): dbDelta() cannot change a primary key (DB 8).
+	$multi = TBT_Notes_DB::migrate_membership_multi();
 	TBT_Notes_DB::install();
 	TBT_Notes_DB::migrate_single_to_membership();
 	tbt_notes_backfill_orphan_class_owner();
 	TBT_Notes_Capabilities::add_caps();
-	// Stamp the version so we can detect upgrades on later loads.
-	update_option( 'tbt_notes_db_version', TBT_NOTES_DB_VERSION );
+	// Stamp the version so we can detect upgrades on later loads — but only
+	// once the membership key is confirmed, so a failed ALTER is retried.
+	if ( $multi && TBT_Notes_DB::membership_key_is_multi() ) {
+		update_option( 'tbt_notes_db_version', TBT_NOTES_DB_VERSION );
+	}
 }
 register_activation_hook( __FILE__, 'tbt_notes_activate' );
 
@@ -119,10 +124,16 @@ function tbt_notes_bootstrap() {
 	// Run a lightweight upgrade check in case the plugin files were updated
 	// without a fresh activation (e.g. deployed over the top).
 	if ( get_option( 'tbt_notes_db_version' ) !== TBT_NOTES_DB_VERSION ) {
+		// Before install(): dbDelta() cannot change a primary key (DB 8).
+		$multi = TBT_Notes_DB::migrate_membership_multi();
 		TBT_Notes_DB::install();
 		TBT_Notes_DB::migrate_single_to_membership();
 		TBT_Notes_Capabilities::add_caps();
-		update_option( 'tbt_notes_db_version', TBT_NOTES_DB_VERSION );
+		// Not stamped until the (user_id, class_id) key is confirmed: a failed
+		// ALTER is then retried on the next load instead of recorded as done.
+		if ( $multi && TBT_Notes_DB::membership_key_is_multi() ) {
+			update_option( 'tbt_notes_db_version', TBT_NOTES_DB_VERSION );
+		}
 	}
 
 	// Runs once (self-gated) to claim pre-ownership classes for their author.
@@ -212,7 +223,11 @@ if ( ! function_exists( 'tbt_notes_record_activity' ) ) {
 	 * Never pass a user_id taken from a browser: there is no nonce or
 	 * capability check here. See TBT_Notes_API::record_activity().
 	 *
-	 * @param array $args user_id, tool, object_ref required; see the docs.
+	 * The row goes under the student's home class (her earliest membership).
+	 * Since 1.27.0 an optional class_id names the class the work belongs to;
+	 * it is used only if she is a member of that class.
+	 *
+	 * @param array $args user_id, tool, object_ref required; class_id optional; see the docs.
 	 * @return int|WP_Error Inserted row ID.
 	 */
 	function tbt_notes_record_activity( array $args ) {

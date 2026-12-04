@@ -180,9 +180,9 @@ class TBT_Notes_Activity_REST {
 
 		// The heartbeat stops at completion, so clear the student's presence
 		// rather than leaving them reading as "working" for another minute.
-		// Presence is per class; a student in no class never had any.
-		$class_id = TBT_Notes_DB::get_class_id_of_student( $user_id );
-		if ( $class_id > 0 ) {
+		// Presence is per class, and she has it in every class she is in; a
+		// student in no class never had any.
+		foreach ( TBT_Notes_DB::get_class_ids_of_student( $user_id ) as $class_id ) {
 			delete_transient( self::presence_key( $class_id, $user_id ) );
 		}
 
@@ -202,12 +202,22 @@ class TBT_Notes_Activity_REST {
 	 * from a browser. Everything else about the row — class, teacher, name —
 	 * is resolved here.
 	 *
+	 * One row per completion, never one per class: a student in several
+	 * classes is recorded once, under one class, so nothing that pays per row
+	 * pays twice. The Class Progress panel reads by membership, so the row
+	 * still shows in every class she is in.
+	 *
 	 * @param int         $user_id    The student.
 	 * @param array       $clean      Output of sanitize_payload().
 	 * @param string|null $created_at UTC 'Y-m-d H:i:s', or null for now.
+	 * @param int         $class_hint A class a trusted PHP caller says the work
+	 *                                belongs to (since 1.27.0). Used only when
+	 *                                she is a member of it; otherwise, and by
+	 *                                default, her home class. The browser route
+	 *                                never passes one.
 	 * @return int|WP_Error Inserted row ID.
 	 */
-	public static function record( int $user_id, array $clean, ?string $created_at = null ) {
+	public static function record( int $user_id, array $clean, ?string $created_at = null, int $class_hint = 0 ) {
 		$user = $user_id > 0 ? get_userdata( $user_id ) : false;
 		if ( ! $user ) {
 			return new WP_Error( 'tbt_notes_bad_user', __( 'That user does not exist.', 'tbt-notes' ), array( 'status' => 400 ) );
@@ -224,11 +234,18 @@ class TBT_Notes_Activity_REST {
 			$post_id = 0;
 		}
 
-		// The class and its teacher come from the membership table. A student
-		// in no class is recorded without one; nobody's class panel reads
-		// class 0. A teacher or administrator in no class is someone trying a
-		// tool, not a learner, and stays unrecorded.
-		$class = TBT_Notes_DB::get_class_for_student( $user_id );
+		// The class and its teacher come from the membership table: the
+		// hinted class when she is in it, else her home class. A student in no
+		// class is recorded without one; nobody's class panel reads class 0. A
+		// teacher or administrator in no class is someone trying a tool, not a
+		// learner, and stays unrecorded.
+		$class = null;
+		if ( $class_hint > 0 && TBT_Notes_DB::is_student_of_class( $class_hint, $user_id ) ) {
+			$class = TBT_Notes_DB::get_class( $class_hint );
+		}
+		if ( ! $class ) {
+			$class = TBT_Notes_DB::get_class_for_student( $user_id );
+		}
 		if ( $class ) {
 			$class_id   = (int) $class['id'];
 			$teacher_id = (int) $class['teacher_id'];
@@ -333,20 +350,23 @@ class TBT_Notes_Activity_REST {
 	/**
 	 * Note that the current user is still working.
 	 *
-	 * Takes no payload: the user is the session, and the class is whichever
-	 * one they belong to. Writes a transient and never a row.
+	 * Takes no payload: the user is the session, and the classes are every
+	 * one they belong to, so a student in two classes reads as working in
+	 * both panels. Writes transients and never a row.
 	 *
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public function post_presence() {
 		$user_id = get_current_user_id();
 
-		$class_id = TBT_Notes_DB::get_class_id_of_student( $user_id );
-		if ( $class_id <= 0 ) {
+		$class_ids = TBT_Notes_DB::get_class_ids_of_student( $user_id );
+		if ( ! $class_ids ) {
 			return new WP_Error( 'tbt_notes_no_class', __( 'You are not in a class.', 'tbt-notes' ), array( 'status' => 403 ) );
 		}
 
-		set_transient( self::presence_key( $class_id, $user_id ), time(), self::PRESENCE_TTL );
+		foreach ( $class_ids as $class_id ) {
+			set_transient( self::presence_key( $class_id, $user_id ), time(), self::PRESENCE_TTL );
+		}
 
 		return rest_ensure_response( array( 'ok' => true ) );
 	}

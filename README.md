@@ -15,7 +15,8 @@ runtime dependency on any external CDN or service**.
   logged-in users). It is a round icon button that links to the Page Mode
   workspace (filterable via `tbt_notes_launcher_url`, default
   `https://thebluetree.pl/tbt-notes/`).
-- **Students** see a read-only view of the lesson text: their one class → a list
+- **Students** see a read-only view of the lesson text: their class (or, when
+  they are in several, a "Your classes" list of them) → a list
   of lessons (newest on top) → a formatted, read-only lesson. They can also
   **generate their own** pronunciation audio and expression-card flashcards for a
   lesson's highlights (see the AI sections below); this is on by default and can

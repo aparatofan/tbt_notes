@@ -577,7 +577,7 @@ class TBT_Notes_Frontend {
 			'noResults'         => __( 'No matches.', 'tbt-notes' ),
 			'added'             => __( 'added', 'tbt-notes' ),
 			'unassign'          => __( 'Remove student', 'tbt-notes' ),
-			'alreadyIn'         => __( 'in: ', 'tbt-notes' ),
+			'alsoIn'            => __( 'also in: ', 'tbt-notes' ),
 			// Class settings screen: one panel serves both creating and editing a
 			// class, so the heading, the support line and the primary action all swap
 			// with state.classIsNew rather than living on two separate screens.

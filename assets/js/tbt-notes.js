@@ -851,6 +851,10 @@
 			if ( state.isTeacher ) {
 				state.view = 'root';
 				render();
+			} else if ( state.classes.length > 1 ) {
+				// A student in several classes chooses one from her list.
+				state.view = 'studentClasses';
+				render();
 			} else if ( state.classes.length ) {
 				openClass( state.classes[ 0 ] );
 			} else {
@@ -1201,9 +1205,46 @@
 			}
 		} else if ( state.view === 'class' ) {
 			renderClassView( false );
+		} else if ( state.view === 'studentClasses' ) {
+			renderStudentClasses();
 		} else {
 			renderStudentEmpty();
 		}
+	}
+
+	/* ---------------------------------------------------------- Student classes */
+
+	/**
+	 * A student in two or more classes: her classes as read-only cards.
+	 *
+	 * Page Mode borrows the teacher library's heading and its empty-library
+	 * shape — the title and its line, no search and no button, since a student
+	 * neither searches nor creates classes. Overlay Mode keeps the branded
+	 * "CLASSES" top bar the teacher has, without the "New class" action.
+	 */
+	function renderStudentClasses() {
+		var body = el( 'div', 'tbt-notes-body tbt-notes-body--classes' );
+
+		if ( isPageMode ) {
+			var bar = el( 'div', 'tbt-notes-libbar is-empty' );
+			var titleWrap = el( 'div', 'tbt-notes-libbar__title' );
+			titleWrap.appendChild( el( 'h2', 'tbt-notes-libbar__heading', t( 'yourClasses', 'Your classes' ) ) );
+			var line = el( 'span', 'tbt-notes-libbar__line' );
+			line.setAttribute( 'aria-hidden', 'true' );
+			titleWrap.appendChild( line );
+			bar.appendChild( titleWrap );
+			body.appendChild( bar );
+		} else {
+			content.appendChild( buildTopbar( { title: t( 'headerClasses', 'CLASSES' ) } ) );
+		}
+
+		var grid = el( 'div', 'tbt-notes-classes-grid' );
+		state.classes.forEach( function ( cls ) {
+			grid.appendChild( classCard( cls ) );
+		} );
+		body.appendChild( grid );
+
+		content.appendChild( body );
 	}
 
 	/* ------------------------------------------------------------ Student empty */
@@ -1497,8 +1538,12 @@
 	 * A single class card: a branded gradient header with a decorative TBT logo,
 	 * then the class title and student/note counts. The whole card opens the
 	 * class; the corner button deletes it.
+	 *
+	 * A student's card (her "Your classes" list) is read-only: the note count
+	 * only, no student count and no delete button.
 	 */
 	function classCard( cls ) {
+		var forTeacher = state.isTeacher;
 		var card = el( 'div', 'tbt-notes-classcard' );
 
 		var open = el( 'button', 'tbt-notes-classcard__open' );
@@ -1533,9 +1578,11 @@
 		var students = cls.student_count != null ? cls.student_count : ( cls.students ? cls.students.length : 0 );
 		var notes = cls.note_count != null ? cls.note_count : 0;
 		var meta = el( 'div', 'tbt-notes-classcard__meta' );
-		meta.appendChild( el( 'span', null, students === 1
-			? t( 'oneStudent', '1 student' )
-			: ( students + ' ' + t( 'nStudents', 'students' ) ) ) );
+		if ( forTeacher ) {
+			meta.appendChild( el( 'span', null, students === 1
+				? t( 'oneStudent', '1 student' )
+				: ( students + ' ' + t( 'nStudents', 'students' ) ) ) );
+		}
 		meta.appendChild( el( 'span', null, notes === 1
 			? t( 'oneNote', '1 note' )
 			: ( notes + ' ' + t( 'nNotes', 'notes' ) ) ) );
@@ -1543,6 +1590,10 @@
 		open.appendChild( cbody );
 
 		card.appendChild( open );
+
+		if ( ! forTeacher ) {
+			return card;
+		}
 
 		// Delete stays available (edit lives behind opening the class → settings).
 		var del = el( 'button', modeCls(
@@ -2271,7 +2322,15 @@
 				state.lessons = [];
 				state.currentLesson = null;
 				render();
-			} : null,
+			} : ( state.classes.length > 1 ? function () {
+				// A student in several classes goes back to her list; with one
+				// class there is nowhere to go back to, so no arrow.
+				state.view = 'studentClasses';
+				state.currentClass = null;
+				state.lessons = [];
+				state.currentLesson = null;
+				render();
+			} : null ),
 			leadButtons: leadButtons,
 			buttons: buttons,
 			after: withSearch && state.search.open ? buildSearchRow() : null,
@@ -4110,9 +4169,17 @@
 				if ( inThisClass( s.id ) ) {
 					b.disabled = true;
 					sub += ' · ' + t( 'added', 'added' );
-				} else if ( s.assigned_class_id && s.assigned_class_id !== cls.id ) {
-					b.disabled = true;
-					sub += ' · ' + t( 'alreadyIn', 'in: ' ) + ( s.assigned_class_name || '' );
+				} else {
+					// A student can be in several classes: say where else she is,
+					// and let her be added here too.
+					var titles = ( s.assigned_classes || [] ).filter( function ( c ) {
+						return c.id !== cls.id;
+					} ).map( function ( c ) {
+						return c.title || t( 'untitledClass', 'Untitled class' );
+					} );
+					if ( titles.length ) {
+						sub += ' · ' + t( 'alsoIn', 'also in: ' ) + titles.join( ', ' );
+					}
 				}
 				b.appendChild( document.createElement( 'br' ) );
 				b.appendChild( el( 'span', 'tbt-notes-userresult__sub', sub ) );

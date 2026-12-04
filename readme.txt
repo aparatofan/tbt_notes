@@ -42,12 +42,18 @@ role can be added without code changes.
 No. Students have read-only access, enforced on the server.
 
 = Can a student be in more than one class? =
-No. Each student is assigned to at most one class (v1 design).
+Yes, since 1.27.0. She reads the notes of every class she belongs to. Her earliest class is her home class: that is where her completed work is recorded, and it still shows in every class's progress panel.
 
 = Are notes lost if the browser closes mid-lesson? =
 No. The editor autosaves as the teacher types.
 
 == Changelog ==
+
+= 1.27.0 =
+* A student can belong to more than one class. Adding her to a second class no longer refuses ("already in another class"); the teacher's student picker says "also in: …" instead. Removing her from a class leaves her other classes alone.
+* A student in two or more classes opens on "Your classes" (Page Mode and Overlay Mode) and returns there with the back arrow. A student in one class opens straight into it, as before.
+* Each completion is still recorded once, under her home class (her earliest membership), or under a class a server-side caller names with the new optional class_id, if she is in it. The Class Progress panel reads by membership, so her work and her "working now" show in every class she is in.
+* Database version 8: the class membership table's primary key becomes (user_id, class_id). The upgrade runs once on the next page load; existing memberships and their dates are unchanged.
 
 = 1.26.0 =
 * Pronunciation audio uses Notes' ElevenLabs key from TBT → AI Keys (TBT Hub 1.7.0) when one is set there; otherwise the TBT_NOTES_ELEVENLABS_API_KEY constant as before. Every ElevenLabs call is counted in AI Keys → Spend. Voice, model and cached audio unchanged.
