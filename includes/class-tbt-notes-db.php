@@ -5,8 +5,9 @@
  * Custom tables (rather than custom post types) keep the visibility rule the
  * whole security model: nothing leaks through WordPress's public surfaces.
  *
- * A class can have MANY students (a group). Each student belongs to at most one
- * class — enforced by the membership table using user_id as its primary key.
+ * A class can have MANY students (a group), and since 1.27.0 a student can
+ * belong to several classes: the membership table has one row per student and
+ * class. Her earliest membership is her home class.
  *
  * @package TBT_Notes
  */
@@ -120,12 +121,15 @@ class TBT_Notes_DB {
   KEY class_order (class_id, created_at)
 ) {$charset_collate};";
 
-		// user_id is the primary key: a student can be in only one class.
+		// One row per student and class: a student can be in several classes.
+		// An existing table is moved onto this key by migrate_membership_multi(),
+		// which runs before install(), because dbDelta() never drops a key.
 		$sql_members = "CREATE TABLE {$members} (
   user_id bigint(20) unsigned NOT NULL,
   class_id bigint(20) unsigned NOT NULL,
   created_at datetime NOT NULL,
-  PRIMARY KEY  (user_id),
+  PRIMARY KEY  (user_id,class_id),
+  KEY user_id (user_id),
   KEY class_id (class_id)
 ) {$charset_collate};";
 
@@ -218,6 +222,90 @@ class TBT_Notes_DB {
 		dbDelta( $sql_pronunciations );
 		dbDelta( $sql_expression_cards );
 		dbDelta( $sql_activity );
+	}
+
+	/**
+	 * Move the membership table from one class per student to several (DB 8).
+	 *
+	 * Runs BEFORE install(). dbDelta() never drops an index, so on its own it
+	 * would try to add a second primary key, MySQL would refuse it ("Multiple
+	 * primary key defined") and the table would silently keep the old key.
+	 * Once this has run, the keys match the CREATE TABLE and dbDelta() leaves
+	 * them alone.
+	 *
+	 * Idempotent: it alters only a table whose primary key is the single
+	 * column user_id. Rows and their created_at are untouched, so every
+	 * existing student keeps her class as her home class. The old key was
+	 * unique on user_id, so (user_id, class_id) cannot collide.
+	 *
+	 * @return bool True when the table now has the (user_id, class_id) key, or
+	 *              does not exist yet (install() then creates it with that key);
+	 *              false when the ALTER did not take.
+	 */
+	public static function migrate_membership_multi() {
+		global $wpdb;
+		$members = self::table_class_students();
+
+		if ( ! self::table_exists( $members ) ) {
+			return true;
+		}
+
+		if ( array( 'user_id' ) === self::primary_key_columns( $members ) ) {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- internal table name.
+			$wpdb->query( "ALTER TABLE {$members} DROP PRIMARY KEY, ADD PRIMARY KEY (user_id, class_id), ADD KEY user_id (user_id)" );
+		}
+
+		return self::membership_key_is_multi();
+	}
+
+	/**
+	 * Does the membership table carry the (user_id, class_id) primary key?
+	 *
+	 * The DB version is stamped only when this is true, so a failed migration
+	 * is retried on the next load rather than recorded as done.
+	 *
+	 * @return bool
+	 */
+	public static function membership_key_is_multi() {
+		return array( 'user_id', 'class_id' ) === self::primary_key_columns( self::table_class_students() );
+	}
+
+	/**
+	 * Does a table exist?
+	 *
+	 * @param string $table Full table name.
+	 * @return bool
+	 */
+	protected static function table_exists( $table ) {
+		global $wpdb;
+		return $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+	}
+
+	/**
+	 * The columns of a table's primary key, in key order.
+	 *
+	 * @param string $table Full table name.
+	 * @return string[] Empty when the table has no primary key (or is missing).
+	 */
+	protected static function primary_key_columns( $table ) {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- internal table name.
+		$rows = $wpdb->get_results( "SHOW INDEX FROM {$table} WHERE Key_name = 'PRIMARY'", ARRAY_A );
+		if ( ! $rows ) {
+			return array();
+		}
+		usort(
+			$rows,
+			function ( $a, $b ) {
+				return (int) $a['Seq_in_index'] - (int) $b['Seq_in_index'];
+			}
+		);
+		return array_map(
+			function ( $row ) {
+				return (string) $row['Column_name'];
+			},
+			$rows
+		);
 	}
 
 	/**
@@ -478,7 +566,12 @@ class TBT_Notes_DB {
 	}
 
 	/**
-	 * The class a student belongs to (or null).
+	 * The student's HOME class (or null).
+	 *
+	 * Since 1.27.0 a student can be in several classes. This keeps its 1.x
+	 * name and signature and answers with her home class: her earliest
+	 * membership (lowest created_at, then lowest class_id). Use
+	 * get_classes_for_student() for all of them.
 	 *
 	 * @param int $user_id User ID.
 	 * @return array|null Shaped class.
@@ -493,7 +586,7 @@ class TBT_Notes_DB {
 		$members = self::table_class_students();
 		$row     = $wpdb->get_row(
 			$wpdb->prepare(
-				"SELECT c.* FROM {$classes} c INNER JOIN {$members} m ON m.class_id = c.id WHERE m.user_id = %d LIMIT 1",
+				"SELECT c.* FROM {$classes} c INNER JOIN {$members} m ON m.class_id = c.id WHERE m.user_id = %d ORDER BY m.created_at ASC, m.class_id ASC LIMIT 1",
 				$user_id
 			),
 			ARRAY_A
@@ -502,7 +595,12 @@ class TBT_Notes_DB {
 	}
 
 	/**
-	 * The class ID a student is currently in (0 if none).
+	 * The ID of the student's HOME class (0 if she is in none).
+	 *
+	 * Since 1.27.0 a student can be in several classes. This keeps its 1.x
+	 * name and signature and answers with her home class: her earliest
+	 * membership (lowest created_at, then lowest class_id). Use
+	 * get_class_ids_of_student() for all of them.
 	 *
 	 * @param int $user_id User ID.
 	 * @return int
@@ -514,7 +612,50 @@ class TBT_Notes_DB {
 			return 0;
 		}
 		$table = self::table_class_students();
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT class_id FROM {$table} WHERE user_id = %d", $user_id ) );
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT class_id FROM {$table} WHERE user_id = %d ORDER BY created_at ASC, class_id ASC LIMIT 1", $user_id ) );
+	}
+
+	/**
+	 * Every class a student belongs to: her home class first, then by join
+	 * date (created_at, then class_id). Since 1.27.0.
+	 *
+	 * @param int $user_id User ID.
+	 * @return array[] Shaped classes.
+	 */
+	public static function get_classes_for_student( $user_id ) {
+		global $wpdb;
+		$user_id = (int) $user_id;
+		if ( $user_id <= 0 ) {
+			return array();
+		}
+		$classes = self::table_classes();
+		$members = self::table_class_students();
+		$rows    = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT c.* FROM {$classes} c INNER JOIN {$members} m ON m.class_id = c.id WHERE m.user_id = %d ORDER BY m.created_at ASC, m.class_id ASC",
+				$user_id
+			),
+			ARRAY_A
+		);
+		return array_map( array( __CLASS__, 'shape_class' ), $rows ? $rows : array() );
+	}
+
+	/**
+	 * The IDs of every class a student belongs to, in the same order as
+	 * get_classes_for_student(): home class first. Since 1.27.0.
+	 *
+	 * @param int $user_id User ID.
+	 * @return int[]
+	 */
+	public static function get_class_ids_of_student( $user_id ) {
+		global $wpdb;
+		$user_id = (int) $user_id;
+		if ( $user_id <= 0 ) {
+			return array();
+		}
+		$table = self::table_class_students();
+		$ids   = $wpdb->get_col( $wpdb->prepare( "SELECT class_id FROM {$table} WHERE user_id = %d ORDER BY created_at ASC, class_id ASC", $user_id ) );
+		return array_map( 'intval', $ids ? $ids : array() );
 	}
 
 	/**
@@ -538,9 +679,13 @@ class TBT_Notes_DB {
 	/**
 	 * Add a student to a class.
 	 *
+	 * Her other classes are untouched. Adding her to a class she is already in
+	 * does nothing and keeps her original join date, which is what decides her
+	 * home class — so INSERT IGNORE, never REPLACE.
+	 *
 	 * @param int $class_id Class ID.
 	 * @param int $user_id  User ID.
-	 * @return bool
+	 * @return bool True when the membership exists afterwards.
 	 */
 	public static function add_student_to_class( $class_id, $user_id ) {
 		global $wpdb;
@@ -549,16 +694,17 @@ class TBT_Notes_DB {
 		if ( $class_id <= 0 || $user_id <= 0 ) {
 			return false;
 		}
-		$ok = $wpdb->replace(
-			self::table_class_students(),
-			array(
-				'user_id'    => $user_id,
-				'class_id'   => $class_id,
-				'created_at' => self::now(),
-			),
-			array( '%d', '%d', '%s' )
+		$table = self::table_class_students();
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- internal table name.
+		$wpdb->query(
+			$wpdb->prepare(
+				"INSERT IGNORE INTO {$table} (user_id, class_id, created_at) VALUES (%d, %d, %s)",
+				$user_id,
+				$class_id,
+				self::now()
+			)
 		);
-		return false !== $ok;
+		return self::is_student_of_class( $class_id, $user_id );
 	}
 
 	/**
@@ -1119,6 +1265,10 @@ class TBT_Notes_DB {
 	/**
 	 * Activity for one class, newest first.
 	 *
+	 * Read by membership (since 1.27.0): the rows of the students who are in
+	 * this class now, whatever class_id each row carries. A student in two
+	 * classes has one row per completion, and it shows in both classes.
+	 *
 	 * $since_id is the caller's last seen row ID and is the exact cursor: row
 	 * IDs are monotonic, so nothing can slip past it. $since_time exists only
 	 * for a caller that has a timestamp and no ID; it is second-resolution, so
@@ -1140,24 +1290,25 @@ class TBT_Notes_DB {
 		$since_id = max( 0, (int) $since_id );
 		$limit    = max( 1, min( 200, (int) $limit ) );
 		$table    = self::table_activity();
+		$members  = self::table_class_students();
 
 		if ( $since_id > 0 ) {
 			$sql = $wpdb->prepare(
-				"SELECT * FROM {$table} WHERE class_id = %d AND id > %d ORDER BY id DESC LIMIT %d",
+				"SELECT * FROM {$table} WHERE user_id IN (SELECT user_id FROM {$members} WHERE class_id = %d) AND id > %d ORDER BY id DESC LIMIT %d",
 				$class_id,
 				$since_id,
 				$limit
 			);
 		} elseif ( '' !== $since_time ) {
 			$sql = $wpdb->prepare(
-				"SELECT * FROM {$table} WHERE class_id = %d AND created_at > %s ORDER BY id DESC LIMIT %d",
+				"SELECT * FROM {$table} WHERE user_id IN (SELECT user_id FROM {$members} WHERE class_id = %d) AND created_at > %s ORDER BY id DESC LIMIT %d",
 				$class_id,
 				$since_time,
 				$limit
 			);
 		} else {
 			$sql = $wpdb->prepare(
-				"SELECT * FROM {$table} WHERE class_id = %d ORDER BY id DESC LIMIT %d",
+				"SELECT * FROM {$table} WHERE user_id IN (SELECT user_id FROM {$members} WHERE class_id = %d) ORDER BY id DESC LIMIT %d",
 				$class_id,
 				$limit
 			);
@@ -1169,6 +1320,9 @@ class TBT_Notes_DB {
 
 	/**
 	 * How many completions a class has recorded today.
+	 *
+	 * By membership, like get_activity_for_class(): the completions of the
+	 * students now in this class.
 	 *
 	 * Today means the site's local day, not UTC — a lesson at nine in the
 	 * evening in Warsaw is still that day's work. The activity table stores UTC,
@@ -1191,11 +1345,12 @@ class TBT_Notes_DB {
 		$midnight = new DateTime( 'today midnight', wp_timezone() );
 		$midnight->setTimezone( new DateTimeZone( 'UTC' ) );
 
-		$table = self::table_activity();
+		$table   = self::table_activity();
+		$members = self::table_class_students();
 
 		return (int) $wpdb->get_var(
 			$wpdb->prepare(
-				"SELECT COUNT(*) FROM {$table} WHERE class_id = %d AND created_at >= %s",
+				"SELECT COUNT(*) FROM {$table} WHERE user_id IN (SELECT user_id FROM {$members} WHERE class_id = %d) AND created_at >= %s",
 				$class_id,
 				$midnight->format( 'Y-m-d H:i:s' )
 			)
@@ -1204,6 +1359,9 @@ class TBT_Notes_DB {
 
 	/**
 	 * The most recent activity ID for a class, or 0 when it has none.
+	 *
+	 * By membership, like get_activity_for_class(), so the poll cursor and
+	 * the rows it pages through agree.
 	 *
 	 * The polling response needs a cursor even when it returns no rows, or a
 	 * client that starts on a quiet class would re-request from zero forever.
@@ -1217,8 +1375,9 @@ class TBT_Notes_DB {
 		if ( $class_id <= 0 ) {
 			return 0;
 		}
-		$table = self::table_activity();
-		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT MAX(id) FROM {$table} WHERE class_id = %d", $class_id ) );
+		$table   = self::table_activity();
+		$members = self::table_class_students();
+		return (int) $wpdb->get_var( $wpdb->prepare( "SELECT MAX(id) FROM {$table} WHERE user_id IN (SELECT user_id FROM {$members} WHERE class_id = %d)", $class_id ) );
 	}
 
 	/* --------------------------------------------------------------------- *

@@ -202,6 +202,12 @@ class TBT_Notes_API {
 	 * student in no class is recorded with class 0; a teacher or administrator
 	 * in no class is refused with tbt_notes_no_class.
 	 *
+	 * The row's class is the student's home class (her earliest membership)
+	 * unless the caller passes class_id (since 1.27.0) for a class she is a
+	 * member of; a class_id she is not in is ignored, and the home class is
+	 * used. Never take class_id from a browser either. One call is one row,
+	 * however many classes she is in.
+	 *
 	 * @param array $args {
 	 *     @type int         $user_id          Required. The student; must be > 0.
 	 *     @type string      $tool             Required. Tool slug, e.g. 'test'.
@@ -212,6 +218,8 @@ class TBT_Notes_API {
 	 *     @type int|null    $score_max        Optional.
 	 *     @type int|null    $duration_seconds Optional.
 	 *     @type string|null $created_at       Optional. UTC 'Y-m-d H:i:s'; omitted means now.
+	 *     @type int         $class_id         Optional, since 1.27.0. The class the work belongs
+	 *                                         to; used only if she is a member, else her home class.
 	 * }
 	 * @return int|WP_Error Inserted row ID.
 	 */
@@ -224,7 +232,11 @@ class TBT_Notes_API {
 		$clean      = TBT_Notes_Activity_REST::sanitize_payload( $args );
 		$created_at = isset( $args['created_at'] ) && is_string( $args['created_at'] ) ? $args['created_at'] : null;
 
-		return TBT_Notes_Activity_REST::record( $user_id, $clean, $created_at );
+		// A hint only: record() uses it if she is in that class, never
+		// otherwise. sanitize_payload() never carries a class.
+		$class_hint = isset( $args['class_id'] ) && is_scalar( $args['class_id'] ) ? max( 0, (int) $args['class_id'] ) : 0;
+
+		return TBT_Notes_Activity_REST::record( $user_id, $clean, $created_at, $class_hint );
 	}
 
 	/**

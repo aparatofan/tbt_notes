@@ -291,9 +291,17 @@ class TBT_Notes_DB {
 
 	/* ---- Roster fixtures: classes and their membership ---- */
 
-	public static $classes = array();   // id => shaped class row
-	public static $members = array();   // class_id => int[] user IDs
+	public static $classes  = array();   // id => shaped class row
+	public static $members  = array();   // class_id => int[] user IDs
+	public static $joined   = array();   // class_id => [ user_id => created_at ]
+	public static $clock    = 0;         // advances once per add_student_to_class()
+	public static $activity = array();   // id => activity row
+	public static $next_activity_id = 1;
 
+	/**
+	 * A class and its members. Members added here all joined at the same
+	 * moment, so between two such classes the lower class_id is home.
+	 */
 	public static function set_class( $id, $teacher_id, array $student_ids = array() ) {
 		self::$classes[ (int) $id ] = array(
 			'id'         => (int) $id,
@@ -303,11 +311,121 @@ class TBT_Notes_DB {
 			'updated_at' => '2026-01-01 00:00:00',
 		);
 		self::$members[ (int) $id ] = array_map( 'intval', $student_ids );
+		self::$joined[ (int) $id ]  = array();
+		foreach ( self::$members[ (int) $id ] as $uid ) {
+			self::$joined[ (int) $id ][ $uid ] = '2026-01-01 00:00:00';
+		}
 	}
 
 	public static function reset_roster() {
-		self::$classes = array();
-		self::$members = array();
+		self::$classes          = array();
+		self::$members          = array();
+		self::$joined           = array();
+		self::$clock            = 0;
+		self::$activity         = array();
+		self::$next_activity_id = 1;
+	}
+
+	/* ---- Membership: one row per student and class (DB 8) ---- */
+
+	/** INSERT IGNORE: a second add changes nothing, join date included. */
+	public static function add_student_to_class( $class_id, $user_id ) {
+		$class_id = (int) $class_id;
+		$user_id  = (int) $user_id;
+		if ( $class_id <= 0 || $user_id <= 0 ) {
+			return false;
+		}
+		if ( ! self::is_student_of_class( $class_id, $user_id ) ) {
+			self::$clock++;
+			self::$members[ $class_id ][]          = $user_id;
+			self::$joined[ $class_id ][ $user_id ] = gmdate( 'Y-m-d H:i:s', strtotime( '2026-02-01 00:00:00' ) + self::$clock );
+		}
+		return self::is_student_of_class( $class_id, $user_id );
+	}
+
+	public static function remove_student_from_class( $class_id, $user_id ) {
+		$class_id = (int) $class_id;
+		$user_id  = (int) $user_id;
+		if ( isset( self::$members[ $class_id ] ) ) {
+			self::$members[ $class_id ] = array_values( array_diff( self::$members[ $class_id ], array( $user_id ) ) );
+			unset( self::$joined[ $class_id ][ $user_id ] );
+		}
+		return true;
+	}
+
+	public static function delete_class( $class_id ) {
+		unset( self::$classes[ (int) $class_id ], self::$members[ (int) $class_id ], self::$joined[ (int) $class_id ] );
+		return true;
+	}
+
+	public static function is_student_of_class( $class_id, $user_id ) {
+		return isset( self::$members[ (int) $class_id ] ) && in_array( (int) $user_id, self::$members[ (int) $class_id ], true );
+	}
+
+	/** ORDER BY created_at ASC, class_id ASC — home class first. */
+	public static function get_class_ids_of_student( $user_id ) {
+		$rows = array();
+		foreach ( self::$members as $class_id => $ids ) {
+			if ( in_array( (int) $user_id, $ids, true ) ) {
+				$rows[] = array( self::$joined[ $class_id ][ (int) $user_id ] ?? '', (int) $class_id );
+			}
+		}
+		usort(
+			$rows,
+			function ( $a, $b ) {
+				return strcmp( $a[0], $b[0] ) ?: ( $a[1] - $b[1] );
+			}
+		);
+		return array_map(
+			function ( $row ) {
+				return $row[1];
+			},
+			$rows
+		);
+	}
+
+	public static function get_classes_for_student( $user_id ) {
+		$out = array();
+		foreach ( self::get_class_ids_of_student( $user_id ) as $class_id ) {
+			if ( isset( self::$classes[ $class_id ] ) ) {
+				$out[] = self::$classes[ $class_id ];
+			}
+		}
+		return $out;
+	}
+
+	public static function get_class_id_of_student( $user_id ) {
+		$ids = self::get_class_ids_of_student( $user_id );
+		return $ids ? $ids[0] : 0;
+	}
+
+	/* ---- Activity: one row per completion, read by membership ---- */
+
+	public static function insert_activity( array $row ) {
+		$id                    = self::$next_activity_id++;
+		self::$activity[ $id ] = array( 'id' => $id ) + $row;
+		return $id;
+	}
+
+	/** Rows of the students now in this class, whatever class_id they carry. */
+	public static function get_activity_for_class( $class_id, $since_id = 0, $since_time = '', $limit = 50 ) {
+		$ids = self::get_student_ids_for_class( $class_id );
+		$out = array();
+		foreach ( array_reverse( self::$activity, true ) as $id => $row ) {
+			if ( $id > (int) $since_id && in_array( (int) $row['user_id'], $ids, true ) ) {
+				$out[] = $row;
+			}
+		}
+		return array_slice( $out, 0, $limit );
+	}
+
+	public static function count_activity_today( $class_id ) {
+		return count( self::get_activity_for_class( $class_id, 0, '', 200 ) );
+	}
+
+	public static function get_latest_activity_id( $class_id ) {
+		$rows = self::get_activity_for_class( $class_id, 0, '', 1 );
+		return $rows ? (int) $rows[0]['id'] : 0;
 	}
 
 	public static function get_class( $class_id ) {
@@ -377,13 +495,10 @@ class TBT_Notes_DB {
 		return array_values( $out );
 	}
 
+	/** The home class: her earliest membership. */
 	public static function get_class_for_student( $user_id ) {
-		foreach ( self::$members as $class_id => $ids ) {
-			if ( in_array( (int) $user_id, $ids, true ) ) {
-				return self::get_class( $class_id );
-			}
-		}
-		return null;
+		$id = self::get_class_id_of_student( $user_id );
+		return $id ? self::get_class( $id ) : null;
 	}
 }
 
@@ -465,6 +580,10 @@ class WP_REST_Request implements ArrayAccess {
 		return isset( $this->params[ $key ] ) ? $this->params[ $key ] : null;
 	}
 
+	public function get_params() {
+		return $this->params;
+	}
+
 	public function offsetExists( $key ): bool {
 		return isset( $this->params[ $key ] );
 	}
@@ -489,6 +608,46 @@ if ( ! function_exists( 'rest_ensure_response' ) ) {
 	}
 }
 
+/**
+ * Users, posts, transients and actions for the activity write path. The user
+ * store is the same $GLOBALS['__users'] map get_users() reads.
+ */
+function get_userdata( $user_id ) {
+	if ( ! isset( $GLOBALS['__users'][ (int) $user_id ] ) ) {
+		return false;
+	}
+	$user               = new stdClass();
+	$user->ID           = (int) $user_id;
+	$user->display_name = $GLOBALS['__users'][ (int) $user_id ];
+	return $user;
+}
+
+function get_post( $post_id ) {
+	return null;
+}
+
+$GLOBALS['__transients'] = array();
+
+function get_transient( $key ) {
+	return isset( $GLOBALS['__transients'][ $key ] ) ? $GLOBALS['__transients'][ $key ] : false;
+}
+
+function set_transient( $key, $value, $ttl = 0 ) {
+	$GLOBALS['__transients'][ $key ] = $value;
+	return true;
+}
+
+function delete_transient( $key ) {
+	unset( $GLOBALS['__transients'][ $key ] );
+	return true;
+}
+
+function do_action( $hook, ...$args ) {
+}
+
+function nocache_headers() {
+}
+
 /* ----------------------------------------------------------------- Load code */
 
 require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-capabilities.php';
@@ -502,6 +661,7 @@ require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-ai-quick-note.php';
 require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-rest.php';
 require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-roster.php';
 require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-activity-rest.php';
+require_once dirname( __DIR__ ) . '/includes/class-tbt-notes-api.php';
 
 /* ------------------------------------------------------------- Tiny test kit */
 
@@ -2191,6 +2351,144 @@ function test_ai_exercise() {
 	ok( contains( $story, 'single paragraph' ) && contains( $story, 'exactly 6 gaps' ), 'exercise story prompt defaults to 6 gaps' );
 }
 test_ai_exercise();
+
+echo "Multi-class membership (1.27.0):\n";
+function test_multi_class() {
+	$teacher   = 10;
+	$other     = 12;
+	$kamila    = 30;
+	$tie       = 31;
+	$late_home = 32;
+	$loner     = 33;
+
+	$GLOBALS['__user_can'] = array(
+		$teacher => array( 'manage_tbt_notes' ),
+		$other   => array( 'manage_tbt_notes' ),
+	);
+	$GLOBALS['__users']      = array( $kamila => 'Kamila', $tie => 'Tomasz', $late_home => 'Lena', $loner => 'Olek' );
+	$GLOBALS['__transients'] = array();
+
+	TBT_Notes_DB::reset_roster();
+	TBT_Notes_DB::set_class( 1, $teacher, array( $kamila ) ); // her 1-2-1, joined first
+	TBT_Notes_DB::set_class( 2, $other, array() );            // E4P2, another teacher's
+	TBT_Notes_DB::set_class( 3, $teacher, array() );          // a class she is not in
+	TBT_Notes_DB::set_class( 4, $teacher, array( $tie ) );    // same join moment as 5
+	TBT_Notes_DB::set_class( 5, $teacher, array( $tie, $late_home ) );
+
+	/* ---- Joining ---- */
+
+	ok( TBT_Notes_DB::add_student_to_class( 2, $kamila ) === true, 'a student in a class can join a second class' );
+	ok( TBT_Notes_DB::is_student_of_class( 1, $kamila ) && TBT_Notes_DB::is_student_of_class( 2, $kamila ), 'both memberships exist' );
+
+	$joined  = TBT_Notes_DB::$joined[2][ $kamila ];
+	$members = count( TBT_Notes_DB::get_student_ids_for_class( 2 ) );
+	ok( TBT_Notes_DB::add_student_to_class( 2, $kamila ) === true, 'joining the same class again still answers true' );
+	ok( count( TBT_Notes_DB::get_student_ids_for_class( 2 ) ) === $members, 'joining the same class again adds no row' );
+	ok( TBT_Notes_DB::$joined[2][ $kamila ] === $joined, 'joining the same class again keeps the original join date' );
+
+	/* ---- Home class and order ---- */
+
+	ok( TBT_Notes_DB::get_class_id_of_student( $kamila ) === 1, 'home class = earliest join' );
+	ok( (int) TBT_Notes_DB::get_class_for_student( $kamila )['id'] === 1, 'get_class_for_student() answers with the home class' );
+	ok( TBT_Notes_DB::get_class_ids_of_student( $kamila ) === array( 1, 2 ), 'class ids: home first, then by join date' );
+	ok( array_column( TBT_Notes_DB::get_classes_for_student( $kamila ), 'id' ) === array( 1, 2 ), 'classes: the same order as the ids' );
+	ok( TBT_Notes_DB::get_class_ids_of_student( $tie ) === array( 4, 5 ), 'same join moment: lower class_id first' );
+
+	TBT_Notes_DB::add_student_to_class( 4, $late_home );
+	ok( TBT_Notes_DB::get_class_ids_of_student( $late_home ) === array( 5, 4 ), 'join date beats class_id: an earlier join is home' );
+	ok( TBT_Notes_DB::get_class_id_of_student( $late_home ) === 5, 'joining a lower-numbered class later does not move the home class' );
+	ok( TBT_Notes_DB::get_class_ids_of_student( $loner ) === array(), 'a student in no class has no class ids' );
+
+	/* ---- record(): one row, under the home class or a class she is in ---- */
+
+	$clean = TBT_Notes_Activity_REST::sanitize_payload( array( 'tool' => 'drill', 'object_ref' => 'd1' ) );
+
+	$before = count( TBT_Notes_DB::$activity );
+	$id     = TBT_Notes_Activity_REST::record( $kamila, $clean );
+	$row    = TBT_Notes_DB::$activity[ $id ];
+	ok( count( TBT_Notes_DB::$activity ) === $before + 1, 'a completion by a student in two classes is one row, not one per class' );
+	ok( 1 === $row['class_id'] && $teacher === $row['teacher_id'], 'no hint: the row takes her home class and its teacher' );
+
+	$row = TBT_Notes_DB::$activity[ TBT_Notes_Activity_REST::record( $kamila, $clean, null, 2 ) ];
+	ok( 2 === $row['class_id'] && $other === $row['teacher_id'], 'a hint she belongs to: that class and its teacher' );
+
+	$row = TBT_Notes_DB::$activity[ TBT_Notes_Activity_REST::record( $kamila, $clean, null, 3 ) ];
+	ok( 1 === $row['class_id'], 'a hint she does not belong to: the home class' );
+
+	$row = TBT_Notes_DB::$activity[ TBT_Notes_Activity_REST::record( $kamila, $clean, null, 9999 ) ];
+	ok( 1 === $row['class_id'], 'a hint naming no class: the home class' );
+
+	$row = TBT_Notes_DB::$activity[ TBT_Notes_Activity_REST::record( $loner, $clean, null, 2 ) ];
+	ok( 0 === $row['class_id'] && 0 === $row['teacher_id'], 'a student in no class stays class 0, hint or no hint' );
+
+	$id = TBT_Notes_API::record_activity( array( 'user_id' => $kamila, 'tool' => 'homework', 'object_ref' => '7', 'class_id' => 2 ) );
+	ok( 2 === TBT_Notes_DB::$activity[ $id ]['class_id'], 'record_activity() passes class_id through as the hint' );
+	$id = TBT_Notes_API::record_activity( array( 'user_id' => $kamila, 'tool' => 'homework', 'object_ref' => '8', 'class_id' => 3 ) );
+	ok( 1 === TBT_Notes_DB::$activity[ $id ]['class_id'], 'record_activity() with a class she is not in: the home class' );
+	$id = TBT_Notes_API::record_activity( array( 'user_id' => $kamila, 'tool' => 'homework', 'object_ref' => '9' ) );
+	ok( 1 === TBT_Notes_DB::$activity[ $id ]['class_id'], 'record_activity() without class_id: the home class' );
+
+	$spoof = TBT_Notes_Activity_REST::sanitize_payload( array( 'tool' => 'drill', 'object_ref' => 'd2', 'class_id' => 2 ) );
+	ok( ! array_key_exists( 'class_id', $spoof ), 'the browser payload still carries no class' );
+
+	/* ---- Presence: written to every class, cleared from every class ---- */
+
+	$api = new TBT_Notes_Activity_REST();
+	$GLOBALS['__current_user'] = $kamila;
+	$api->post_presence();
+	ok(
+		get_transient( TBT_Notes_Activity_REST::presence_key( 1, $kamila ) ) && get_transient( TBT_Notes_Activity_REST::presence_key( 2, $kamila ) ),
+		'the heartbeat writes her presence to both classes'
+	);
+	ok( ! get_transient( TBT_Notes_Activity_REST::presence_key( 3, $kamila ) ), 'and to no class she is not in' );
+
+	$api->create_activity( new WP_REST_Request( array( 'tool' => 'drill', 'object_ref' => 'd3' ) ) );
+	ok(
+		! get_transient( TBT_Notes_Activity_REST::presence_key( 1, $kamila ) ) && ! get_transient( TBT_Notes_Activity_REST::presence_key( 2, $kamila ) ),
+		'completion clears her presence in both classes'
+	);
+
+	$GLOBALS['__current_user'] = $loner;
+	$refused = $api->post_presence();
+	ok( is_wp_error( $refused ) && 'tbt_notes_no_class' === $refused->get_error_code(), 'a student in no class: the same 403 as before' );
+
+	/* ---- The panel reads by membership ---- */
+
+	$a_row = TBT_Notes_DB::$activity[ TBT_Notes_Activity_REST::record( $kamila, $clean ) ];
+	ok( 1 === $a_row['class_id'], 'fixture: a row whose class_id is A (her home class)' );
+	ok( in_array( $a_row['id'], array_column( TBT_Notes_DB::get_activity_for_class( 2 ), 'id' ), true ), "class B's activity includes her row whose class_id is A" );
+
+	$GLOBALS['__current_user'] = $kamila;
+	$api->post_presence();
+	$GLOBALS['__current_user'] = $other;
+	$panel = $api->get_activity( new WP_REST_Request( array( 'class_id' => 2 ) ) );
+	ok( in_array( $a_row['id'], array_column( $panel['activity'], 'id' ), true ), "class B's panel shows her row from class A" );
+	ok( in_array( $kamila, $panel['presence'], true ), "class B's panel shows her working" );
+	ok( $panel['last_id'] >= $a_row['id'], "class B's poll cursor covers her row" );
+
+	/* ---- Roster visibility: any of her classes ---- */
+
+	$GLOBALS['__current_user'] = $other;
+	ok( TBT_Notes_Roster::current_user_may_see( $kamila ) === true, 'the teacher of her second class may see her' );
+	$GLOBALS['__current_user'] = $teacher;
+	ok( TBT_Notes_Roster::current_user_may_see( $kamila ) === true, 'the teacher of her home class may see her' );
+
+	/* ---- Removing ---- */
+
+	TBT_Notes_DB::remove_student_from_class( 1, $kamila );
+	ok( TBT_Notes_DB::get_class_ids_of_student( $kamila ) === array( 2 ), 'removing her from A keeps B' );
+	ok( TBT_Notes_DB::get_class_id_of_student( $kamila ) === 2, 'B becomes her home class' );
+	ok( ! in_array( $kamila, TBT_Notes_DB::get_student_ids_for_class( 1 ), true ), "she is gone from A's roster" );
+	ok( TBT_Notes_Roster::current_user_may_see( $kamila ) === false, 'A\'s teacher, teaching none of her classes now, no longer sees her' );
+
+	TBT_Notes_DB::add_student_to_class( 1, $kamila );
+	TBT_Notes_DB::delete_class( 1 );
+	ok( TBT_Notes_DB::get_class_ids_of_student( $kamila ) === array( 2 ), 'deleting class A keeps B' );
+
+	$GLOBALS['__current_user'] = 0;
+	$GLOBALS['__transients']   = array();
+}
+test_multi_class();
 
 /* ----------------------------------------------------------------- Summary */
 

@@ -182,11 +182,17 @@ new row's id, or a `WP_Error`.
 | `score`, `score_max` | no | Non-negative integers. Null (or omitted) means "done, no score" — not zero |
 | `duration_seconds` | no | Non-negative integer |
 | `created_at` | no | UTC `Y-m-d H:i:s`. Omitted means now. A malformed value, an impossible date, or one more than 60 seconds in the future is ignored and now is used |
+| `class_id` | no | *Since 1.27.0.* The class the work belongs to (e.g. the class of the lesson it was set under). Used only if the student is a member of that class; otherwise ignored, and her home class is used. Never take it from a browser. Older Notes ignores the key |
 
 The arguments pass through the same sanitising and limits as the REST route.
-Class, teacher and name are never taken from the arguments; Notes resolves them:
+Teacher and name are never taken from the arguments, and the class only as the
+`class_id` hint above; Notes resolves them:
 
-- A student **in a class** is recorded with that class and its teacher.
+- A student **in a class** is recorded with her **home class** and its teacher.
+  Since 1.27.0 a student can be in several classes; her home class is her
+  earliest membership. A `class_id` she is a member of replaces it.
+- One call is **one row**, however many classes she is in. The Class Progress
+  panel reads by membership, so the row shows in every class she is in.
 - A student **in no class** is recorded with `class_id` 0 and `teacher_id` 0.
   No class panel or teacher feed ever shows such a row.
 - A teacher or administrator **in no class** is not recorded:
