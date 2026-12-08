@@ -2119,7 +2119,7 @@ function test_examples_block() {
 	ok( ! contains( $variants['counts 3, no profile'], 'Most sentences should contain a connector' ), 'no rule demands a connector' );
 	ok( ! contains( TBT_Notes_Examples::connectors(), 'while' ), 'the ambiguous "while" is not offered' );
 
-	$forbidden = array( 'Curie', 'Einstein', 'Aurelius', 'Disraeli', 'Chopin', 'Copernicus', 'Mozart', 'Shakespeare', 'Kraków', 'Warsaw', 'Gdańsk', 'Paris', 'London', 'Yellowstone' );
+	$forbidden = array( 'Einstein', 'Aurelius', 'Disraeli', 'Chopin', 'Copernicus', 'Mozart', 'Shakespeare', 'Kraków', 'Warsaw', 'Gdańsk', 'Paris', 'London', 'Yellowstone' );
 	$clean     = true;
 	foreach ( $variants as $label => $text ) {
 		foreach ( $forbidden as $name ) {
@@ -2129,7 +2129,12 @@ function test_examples_block() {
 			}
 		}
 	}
-	ok( $clean, 'no block variant names a real person or place' );
+	ok( $clean, 'no block variant names a real person or place (apart from the Skłodowska-Curie rule)' );
+
+	$block = $variants['counts 3, no profile'];
+	ok( contains( $block, 'write her full name, Maria Skłodowska-Curie, never "Marie Curie"' ), 'rule 3 asks for her full name' );
+	ok( contains( $block, 'choose a different scientist' ), 'rule 3 steers away from Skłodowska-Curie' );
+	ok( contains( $block, 'Scientists: draw on the whole range' ), 'rule 3 asks for a range of scientists' );
 }
 test_examples_block();
 

@@ -49,6 +49,9 @@ No. The editor autosaves as the teacher types.
 
 == Changelog ==
 
+= 1.27.1 =
+* Example sentences (Ask AI and expression cards): Maria Skłodowska-Curie is always named in full (never "Marie Curie") and is used only when the item is about her field or her life; the rules now ask for a wider range of scientists.
+
 = 1.27.0 =
 * A student can belong to more than one class. Adding her to a second class no longer refuses ("already in another class"); the teacher's student picker says "also in: …" instead. Removing her from a class leaves her other classes alone.
 * A student in two or more classes opens on "Your classes" (Page Mode and Overlay Mode) and returns there with the back arrow. A student in one class opens straight into it, as before.
