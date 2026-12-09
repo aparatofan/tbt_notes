@@ -13,10 +13,11 @@
  *    instructions uses that name every time, so the rules describe the kind of
  *    person and place to choose and leave the choosing to the model.
  *
- * 2. It does not require TBT Students. The learner profile is read through
- *    that plugin's public API when it is active, and only for a one-to-one
- *    class. Every unknown answers '' and the sentence is written without a
- *    profile; nothing here blocks generation.
+ * 2. It does not require TBT Students. The profile is read through that
+ *    plugin's public API when it is active: the class's own profile when one
+ *    is written, otherwise, for a one-to-one class, the student's profile.
+ *    Every unknown answers '' and the sentence is written without a profile;
+ *    nothing here blocks generation.
  *
  * @package TBT_Notes
  */
@@ -193,12 +194,16 @@ class TBT_Notes_Examples {
 	}
 
 	/**
-	 * The one-to-one student's profile note for a lesson, or ''.
+	 * The profile note for a lesson's class, or ''.
 	 *
 	 * TBT Students is an optional integration, checked by class and method.
-	 * Only a class with exactly one student has a profile: a group class, an
-	 * empty class, a lesson without a class, a missing plugin or a profile
-	 * that is not a string all answer ''. Fails open: never throws.
+	 * The rule: 1) the class profile, when one is written (a group with a
+	 * class profile gets it); 2) otherwise, in a class with exactly one
+	 * student, that student's profile; 3) otherwise ''. A group without a
+	 * class profile, an empty class, a lesson without a class, a missing
+	 * plugin or a profile that is not a string all answer ''. Before TBT
+	 * Students 0.5.0 there is no get_class_profile(), and only the one-student
+	 * rule applies. Fails open: never throws.
 	 *
 	 * @param int $lesson_id Lesson ID.
 	 * @return string
@@ -207,31 +212,66 @@ class TBT_Notes_Examples {
 		if ( ! class_exists( 'TBT_Students' ) || ! method_exists( 'TBT_Students', 'get_profile' ) ) {
 			return '';
 		}
-		return self::profile_from_lesson( $lesson_id, array( 'TBT_Students', 'get_profile' ) );
+		try {
+			$class_reader = method_exists( 'TBT_Students', 'get_class_profile' )
+				? array( 'TBT_Students', 'get_class_profile' )
+				: null;
+			return self::profile_from_lesson( $lesson_id, array( 'TBT_Students', 'get_profile' ), $class_reader );
+		} catch ( \Throwable $e ) {
+			return '';
+		}
 	}
 
 	/**
-	 * The lookup behind profile_for_lesson(), with the profile reader passed in
-	 * so the lesson → class → one student → profile path can be tested without
-	 * TBT Students.
+	 * The lookup behind profile_for_lesson(), with the readers passed in so
+	 * the lesson → class profile → one student → profile path can be tested
+	 * without TBT Students.
 	 *
-	 * @param int      $lesson_id Lesson ID.
-	 * @param callable $reader    Returns the profile for a user ID.
+	 * @param int           $lesson_id    Lesson ID.
+	 * @param callable      $reader       Returns the profile for a user ID.
+	 * @param callable|null $class_reader Returns the profile for a class ID,
+	 *                                    or null when there is none to ask.
 	 * @return string
 	 */
-	protected static function profile_from_lesson( $lesson_id, callable $reader ) {
+	protected static function profile_from_lesson( $lesson_id, callable $reader, ?callable $class_reader = null ) {
 		try {
 			$lesson = TBT_Notes_DB::get_lesson( (int) $lesson_id );
 			if ( ! is_array( $lesson ) || empty( $lesson['class_id'] ) ) {
 				return '';
 			}
+			$class_id = (int) $lesson['class_id'];
 
-			$student_ids = TBT_Notes_DB::get_student_ids_for_class( (int) $lesson['class_id'] );
+			if ( null !== $class_reader ) {
+				$class_profile = self::read_profile( $class_reader, $class_id );
+				if ( '' !== $class_profile ) {
+					return $class_profile;
+				}
+			}
+
+			$student_ids = TBT_Notes_DB::get_student_ids_for_class( $class_id );
 			if ( ! is_array( $student_ids ) || 1 !== count( $student_ids ) ) {
 				return '';
 			}
 
-			$profile = call_user_func( $reader, (int) reset( $student_ids ) );
+			return self::read_profile( $reader, (int) reset( $student_ids ) );
+		} catch ( \Throwable $e ) {
+			return '';
+		}
+	}
+
+	/**
+	 * Calls a profile reader for one ID and normalises the answer: whitespace
+	 * collapsed, double quotes turned into single ones, trimmed and cut to
+	 * PROFILE_MAX_LENGTH. Anything but a string, or a reader that throws,
+	 * answers ''.
+	 *
+	 * @param callable $reader Returns a profile for an ID.
+	 * @param int      $id     User or class ID.
+	 * @return string
+	 */
+	private static function read_profile( callable $reader, $id ) {
+		try {
+			$profile = call_user_func( $reader, (int) $id );
 			if ( ! is_string( $profile ) ) {
 				return '';
 			}

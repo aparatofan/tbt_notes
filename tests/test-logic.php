@@ -2196,7 +2196,45 @@ function test_examples_profile() {
 	};
 	ok( '' === call_protected_static( 'TBT_Notes_Examples', 'profile_from_lesson', array( 2, $throws ) ), "a failing reader returns '' (fail open)" );
 
-	unset( $GLOBALS['__profiles'] );
+	// Class profiles (Notes 1.28.0): the class profile, else one student's, else ''.
+	$class_reader = function ( $class_id ) {
+		return isset( $GLOBALS['__class_profiles'][ $class_id ] ) ? $GLOBALS['__class_profiles'][ $class_id ] : '';
+	};
+	$GLOBALS['__class_profiles'] = array( 20 => "Five  engineers,\nlove \"F1\"." );
+	$from = function ( $class_reader_arg, $student_reader = null ) use ( $reader ) {
+		return call_protected_static( 'TBT_Notes_Examples', 'profile_from_lesson', array( 2, $student_reader ? $student_reader : $reader, $class_reader_arg ) );
+	};
+
+	TBT_Notes_DB::set_class( 20, 1, array( 7, 8 ) );
+	ok( "Five engineers, love 'F1'." === $from( $class_reader ), 'a group with a class profile gets it, normalised' );
+
+	TBT_Notes_DB::set_class( 20, 1, array( 7 ) );
+	ok( "Five engineers, love 'F1'." === $from( $class_reader ), 'a one-to-one class with both profiles gets the class profile' );
+
+	$GLOBALS['__class_profiles'] = array( 20 => "  \n " );
+	ok( "Loves films and 'jazz'." === $from( $class_reader ), "a one-to-one class with only the student's profile gets the student's" );
+
+	TBT_Notes_DB::set_class( 20, 1, array( 7, 8 ) );
+	ok( '' === $from( $class_reader ), "a group without a class profile returns ''" );
+
+	TBT_Notes_DB::set_class( 20, 1, array( 7 ) );
+	ok( "Loves films and 'jazz'." === $from( null ), 'no class reader keeps the one-student rule' );
+	TBT_Notes_DB::set_class( 20, 1, array( 7, 8 ) );
+	ok( '' === $from( null ), "no class reader: a group still returns ''" );
+
+	TBT_Notes_DB::set_class( 20, 1, array( 7 ) );
+	ok( "Loves films and 'jazz'." === $from( $throws ), 'a class reader that throws falls through to the student rule' );
+	ok( "Loves films and 'jazz'." === $from( $not_string ), 'a class reader returning a non-string falls through to the student rule' );
+	TBT_Notes_DB::set_class( 20, 1, array( 7, 8 ) );
+	ok( '' === $from( $throws ), "a class reader that throws, in a group, returns ''" );
+
+	$GLOBALS['__class_profiles'] = array( 20 => str_repeat( 'ż', 400 ) );
+	ok( 300 === mb_strlen( $from( $class_reader ) ), 'the class profile is capped at 300 characters' );
+
+	$GLOBALS['__class_profiles'] = array( 20 => 'Class text' );
+	ok( 'Class text' === $from( $class_reader, $throws ), 'a class profile is used without asking the student reader' );
+
+	unset( $GLOBALS['__profiles'], $GLOBALS['__class_profiles'] );
 	TBT_Notes_DB::reset();
 	TBT_Notes_DB::reset_roster();
 }
