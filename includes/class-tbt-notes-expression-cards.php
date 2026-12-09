@@ -412,9 +412,10 @@ class TBT_Notes_Expression_Cards {
 
 		$context = self::extract_context_for_text( $lesson['body'], $norm );
 
-		// Example-sentence planning: the learner profile (one-to-one classes
-		// only), this card's group, and what the lesson's other cards already
-		// use. The card being regenerated is not one of the "others".
+		// Example-sentence planning: the profile (the class profile, else the
+		// student's in a one-to-one class), this card's group, and what the
+		// lesson's other cards already use. The card being regenerated is not
+		// one of the "others".
 		$profile = TBT_Notes_Examples::profile_for_lesson( $lesson_id );
 		$others  = array();
 		foreach ( TBT_Notes_DB::get_expression_cards_for_lesson( $lesson_id ) as $card ) {
@@ -607,7 +608,7 @@ class TBT_Notes_Expression_Cards {
 			. TBT_Notes_Examples::block( array( 'single' => $group ), '' !== $profile );
 
 		if ( '' !== $profile ) {
-			$prompt .= "\n\nLearner context for PROFILE sentences — this is one adult learner, described by their teacher:\n"
+			$prompt .= "\n\nLearner context for the PROFILE sentences — this describes the learner or the class, written by their teacher:\n"
 				. '"' . $profile . "\"\n"
 				. '- Use this to choose WHERE a PROFILE sentence is set: the interests, places, works, people and situations this learner cares about. If they like films, a PROFILE sentence can be about a film, a director, an actor, a scene or a film location.' . "\n"
 				. '- Do NOT describe the learner, do NOT write about them, and do NOT address them. Never use "you".' . "\n"
